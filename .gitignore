@@ -25,6 +25,8 @@
 /StockCasterLive/StockCasterLive/ffmpeg/
 /StockCasterPlatform/StockCasterPlatform/MediaServer/mediamtx.exe
 /StockCasterPlatform/StockCasterPlatform/MediaServer/mediamtx_*.zip
+/StockCasterPlatform/StockCasterPlatform/MediaServer/mediamtx
+/StockCasterPlatform/StockCasterPlatform/MediaServer/mediamtx_*.tar.gz
 
 # 로컬 비밀정보와 인증서
 .env
@@ -35,3 +37,15 @@
 *.pem
 *.key
 *.log
+
+# 별도 관리하는 폴더(OBS 포크, 백업 복사본)
+/EdgarCasterStudio/
+/StockCasterLive-1.1.9-overlay-fix/
+/stockcaster-clean/
+**/_backup/
+
+# 배포·설치 산출물
+**/publish/
+**/publish-linux/
+**/Output/
+StockCasterLive/*.exe

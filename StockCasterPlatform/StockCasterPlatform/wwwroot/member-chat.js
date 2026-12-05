@@ -21,6 +21,7 @@
     connectionBadge: document.getElementById("chatConnectionBadge"),
     pinnedNotice: document.getElementById("chatPinnedNotice"),
     pinnedNoticeText: document.getElementById("chatPinnedNoticeText"),
+    onlineList: document.getElementById("chatOnlineList"),
     adminLink: document.getElementById("adminLink"),
     accountTier: document.getElementById("accountTier")
   };
@@ -78,12 +79,13 @@
     document.getElementById("accountName").textContent = currentUser.displayName;
     document.getElementById("accountUsername").textContent = `@${currentUser.username}`;
     document.getElementById("accountAvatar").textContent = currentUser.displayName.slice(0, 2).toUpperCase();
-    elements.accountTier.textContent = currentUser.roleLabel
-      ? `${currentUser.roleLabel} · ${currentUser.emailVerified ? "이메일 인증 완료" : "이메일 인증 필요"}`
-      : currentUser.canWatchReplay
-        ? "프리미엄 회원 · 라이브·다시보기"
-        : "무료 회원 · 라이브 시청";
-    elements.accountTier.classList.toggle("premium", Boolean(currentUser.canWatchReplay));
+    // roleLabel은 일반 회원도 "일반 회원"으로 항상 값이 있어서, 예전 코드는
+    // 이 분기 하나만 계속 타고 등급(무료/프리미엄/체험) 표시가 죽은 코드였다.
+    // 등급·체험 상태를 실제로 보여주려면 tierLabel(무료 회원/무료체험 회원/
+    // 프리미엄 회원)을 기준으로 삼아야 한다.
+    const tierLabel = currentUser.tierLabel || (currentUser.canWatchLive ? "프리미엄 회원" : "무료 회원");
+    elements.accountTier.textContent = `${tierLabel} · ${currentUser.emailVerified ? "이메일 인증 완료" : "이메일 인증 필요"}`;
+    elements.accountTier.classList.toggle("premium", Boolean(currentUser.canWatchLive));
     elements.adminLink.classList.toggle("hidden", !["Admin", "ChatModerator"].includes(currentUser.role));
     elements.resendVerificationButton.classList.toggle("hidden", Boolean(currentUser.emailVerified));
   };
@@ -102,6 +104,7 @@
       clearTimeout(restrictionTimer);
       clearInterval(cooldownTimer);
       elements.chatMessages.replaceChildren();
+      renderOnlineList([]);
       setConnectionBadge("로그인 필요", "");
     }
     window.dispatchEvent(new CustomEvent("stockcaster:auth-changed", { detail: { user: currentUser } }));
@@ -110,6 +113,22 @@
   const setConnectionBadge = (text, state) => {
     elements.connectionBadge.textContent = text;
     elements.connectionBadge.className = `coming-badge ${state}`.trim();
+  };
+
+  const renderOnlineList = members => {
+    if (!elements.onlineList) return;
+    elements.onlineList.replaceChildren();
+    if (!members || members.length === 0) {
+      elements.onlineList.classList.add("hidden");
+      return;
+    }
+    members.forEach(member => {
+      const pill = document.createElement("span");
+      pill.className = `chat-online-pill${member.memberId === currentUser?.id ? " mine" : ""}`;
+      pill.textContent = member.displayName;
+      elements.onlineList.append(pill);
+    });
+    elements.onlineList.classList.remove("hidden");
   };
 
   const showChatNotice = (message, isError = false) => {
@@ -195,6 +214,17 @@
     hour: "2-digit", minute: "2-digit", hour12: false
   }).format(new Date(value));
 
+  // 정회원 구독 플랜별 채팅 배지. 서버(SubscriptionPlans 카탈로그)의 플랜 키와
+  // 맞춰 둔다 — 서버가 만료되었거나 운영자가 수동으로 올려준 프리미엄에는
+  // planBadge를 아예 보내지 않으므로, 여기 없는 값(null/undefined)이면 배지를
+  // 표시하지 않는다.
+  const PLAN_BADGES = {
+    Light: { label: "라이트", className: "light" },
+    Blue: { label: "블루", className: "blue" },
+    Diamond: { label: "다이아몬드", className: "diamond" },
+    Premium: { label: "프리미엄", className: "premium" }
+  };
+
   const renderMessage = message => {
     if (document.querySelector(`[data-message-id="${message.id}"]`)) return;
     const row = document.createElement("article");
@@ -203,6 +233,13 @@
 
     const meta = document.createElement("div");
     meta.className = "chat-message-meta";
+    const planBadge = PLAN_BADGES[message.planBadge];
+    if (planBadge) {
+      const badge = document.createElement("span");
+      badge.className = `chat-plan-badge ${planBadge.className}`;
+      badge.textContent = planBadge.label;
+      meta.append(badge);
+    }
     const name = document.createElement("strong");
     name.textContent = message.displayName;
     const time = document.createElement("time");
@@ -210,9 +247,8 @@
     time.textContent = formatTime(message.sentAt);
     meta.append(name, time);
 
-    const text = document.createElement("p");
-    text.textContent = message.text;
-    row.append(meta, text);
+    // 신고 버튼은 메시지 본문 아래 별도 줄이 아니라, 아이디/시간이 있는 메타
+    // 줄 맨 뒤에 붙인다(요청: "텍스트를 아이디 맨 뒤로 위치변경").
     if (message.memberId !== currentUser?.id && !message.isAdmin) {
       const reportButton = document.createElement("button");
       reportButton.type = "button";
@@ -229,8 +265,12 @@
           showChatNotice("신고가 접수되었습니다.");
         } catch (error) { showChatNotice(error.message, true); }
       });
-      row.append(reportButton);
+      meta.append(reportButton);
     }
+
+    const text = document.createElement("p");
+    text.textContent = message.text;
+    row.append(meta, text);
     elements.chatMessages.append(row);
     elements.chatMessages.scrollTop = elements.chatMessages.scrollHeight;
   };
@@ -243,14 +283,17 @@
       renderPolicy(payload.policy);
       applyRestriction(Boolean(currentUser.isMuted), currentUser.mutedUntil);
       elements.chatMessages.replaceChildren();
-      (payload.messages || []).forEach(renderMessage);
+      // 로그인할 때마다 이전 채팅 내역을 다시 불러오지 않고, 이 시점 이후의
+      // 새 메시지만 보이도록 한다(요청: 로그아웃 후 재로그인 시 채팅 리셋).
       setConnectionBadge(`${payload.onlineCount || 1}명 참여`, "connected");
+      renderOnlineList(payload.onlineMembers);
     } else if (payload.type === "message") {
       renderMessage(payload.message);
     } else if (payload.type === "deleted") {
       document.querySelector(`[data-message-id="${payload.messageId}"]`)?.remove();
     } else if (payload.type === "presence") {
       setConnectionBadge(`${payload.onlineCount || 0}명 참여`, "connected");
+      renderOnlineList(payload.onlineMembers);
     } else if (payload.type === "policy") {
       renderPolicy(payload.policy);
       showChatNotice("채팅 운영정책이 변경되었습니다.");
@@ -295,7 +338,10 @@
   elements.memberButton.addEventListener("click", showModal);
   document.getElementById("chatLoginButton").addEventListener("click", showModal);
   elements.closeButton.addEventListener("click", hideModal);
-  elements.modal.addEventListener("click", event => { if (event.target === elements.modal) hideModal(); });
+  // 배경(바깥쪽)을 눌렀을 때 바로 닫히던 동작은 제거했다. 입력 중 실수로
+  // 모달 바깥을 클릭/터치하거나, 일부 브라우저 확장(비밀번호 관리자 등)이
+  // 배경 좌표로 합성 클릭을 보내는 경우 입력 중이던 내용이 날아가는 문제가
+  // 있었다. 닫기는 X 버튼과 Esc 키로만 가능하다.
   document.addEventListener("keydown", event => { if (event.key === "Escape") hideModal(); });
   document.querySelectorAll("[data-auth-tab]").forEach(button => button.addEventListener("click", () => selectTab(button.dataset.authTab)));
 
@@ -328,9 +374,11 @@
           username: document.getElementById("registerUsername").value,
           displayName: document.getElementById("registerDisplayName").value,
           email: document.getElementById("registerEmail").value,
+          phoneNumber: document.getElementById("registerPhoneNumber").value,
           password: document.getElementById("registerPassword").value,
           termsAccepted: document.getElementById("registerTerms").checked,
-          privacyAccepted: document.getElementById("registerPrivacy").checked
+          privacyAccepted: document.getElementById("registerPrivacy").checked,
+          referrerCode: document.getElementById("registerReferrerCode").value
         })
       });
       if (result.emailVerificationRequired) {

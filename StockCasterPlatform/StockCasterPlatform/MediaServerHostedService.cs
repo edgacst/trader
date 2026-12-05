@@ -48,11 +48,22 @@ public sealed class MediaServerHostedService : BackgroundService
         }
 
         string mediaDirectory = Path.Combine(AppContext.BaseDirectory, "MediaServer");
-        string executablePath = Path.Combine(mediaDirectory, "mediamtx.exe");
+        string executableName = OperatingSystem.IsWindows() ? "mediamtx.exe" : "mediamtx";
+        string executablePath = Path.Combine(mediaDirectory, executableName);
         string configurationPath = Path.Combine(mediaDirectory, "mediamtx.yml");
 
         if (!File.Exists(executablePath) || !File.Exists(configurationPath))
-            throw new FileNotFoundException("MediaMTX 실행 파일 또는 설정 파일을 찾을 수 없습니다.", mediaDirectory);
+            throw new FileNotFoundException(
+                $"MediaMTX 실행 파일({executableName}) 또는 설정 파일을 찾을 수 없습니다. 먼저 MediaMTX 설치 스크립트를 실행하세요.",
+                mediaDirectory);
+
+        if (!OperatingSystem.IsWindows())
+        {
+            UnixFileMode mode = File.GetUnixFileMode(executablePath);
+            const UnixFileMode executeBits = UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute;
+            if ((mode & executeBits) == 0)
+                File.SetUnixFileMode(executablePath, mode | executeBits);
+        }
 
         var startInfo = new ProcessStartInfo
         {

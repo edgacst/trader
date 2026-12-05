@@ -4,15 +4,15 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#15152f">
-  <title>StockCaster 회원·채팅 관리</title>
-  <link rel="stylesheet" href="/styles.css?v=20260815.2" onerror="setTimeout(() => { this.href = '/styles.css?v=20260815.2&amp;retry=' + Date.now(); }, 1200)">
-  <script defer src="/admin.js"></script>
+  <title>에드가 해외선물아카데미 회원·채팅 관리</title>
+  <link rel="stylesheet" href="/styles.css?v=20261007.2" onerror="setTimeout(() => { this.href = '/styles.css?v=20261007.2&amp;retry=' + Date.now(); }, 1200)">
+  <script defer src="/admin.js?v=20261007.2"></script>
 </head>
 <body class="studio-body admin-body">
   <header class="site-header studio-header">
     <a class="brand" href="/admin">
       <span class="brand-mark"><span class="chart-line"></span></span>
-      <span><strong>StockCaster 관리자</strong><small>MEMBER &amp; CHAT</small></span>
+      <span><strong>에드가 해외선물아카데미 관리자</strong><small>MEMBER &amp; CHAT</small></span>
     </a>
     <div class="header-actions">
       <a class="viewer-link" href="/studio">송출 운영</a>
@@ -47,18 +47,31 @@
         </div>
       </div>
 
+      <nav id="adminTabs" class="admin-tabs" aria-label="관리 메뉴 바로가기">
+        <button type="button" class="admin-tab-button admin-admin-only active" data-tab-target="memberAdminCard">회원 관리</button>
+        <button type="button" class="admin-tab-button admin-admin-only" data-tab-target="subscriptionAdminCard">구독 신청</button>
+        <button type="button" class="admin-tab-button admin-admin-only" data-tab-target="referralPayoutAdminCard">추천인 출금</button>
+        <button type="button" class="admin-tab-button" data-tab-target="recentChatCard">최근 채팅</button>
+        <button type="button" class="admin-tab-button" data-tab-target="chatPolicyAdminCard">채팅 정책</button>
+        <button type="button" class="admin-tab-button" data-tab-target="moderationAdminCard">신고 관리</button>
+        <button type="button" class="admin-tab-button admin-admin-only" data-tab-target="tickerAdminCard">공지 관리</button>
+        <button type="button" class="admin-tab-button admin-admin-only" data-tab-target="adminEducationCard">교육 영상</button>
+        <button type="button" class="admin-tab-button admin-admin-only" data-tab-target="adminSecurityCard">보안 설정</button>
+        <button type="button" class="admin-tab-button admin-admin-only" data-tab-target="adminActivityCard">활동 로그</button>
+      </nav>
+
       <div id="adminStats" class="admin-stats six admin-admin-only">
         <article><span>전체 회원</span><strong id="memberStat">0</strong><i>명</i></article>
         <article><span>프리미엄</span><strong id="premiumStat">0</strong><i>명</i></article>
         <article><span>채팅 접속</span><strong id="onlineStat">0</strong><i>명</i></article>
         <article><span>저장 메시지</span><strong id="messageStat">0</strong><i>개</i></article>
         <article><span>채팅 제한</span><strong id="mutedStat">0</strong><i>명</i></article>
-        <article><span>다시보기</span><strong id="replayStat">0</strong><i>개</i></article>
+        <article><span>교육 영상</span><strong id="eduStat">0</strong><i>개</i></article>
       </div>
 
-      <section class="admin-card ticker-admin-card admin-admin-only">
+      <section id="tickerAdminCard" class="admin-card ticker-admin-card admin-admin-only">
         <div class="console-heading">
-          <div><h2>스크롤 공지 관리</h2><span>랜딩·라이브·다시보기 상단에 실시간으로 표시됩니다</span></div>
+          <div><h2>스크롤 공지 관리</h2><span>랜딩·라이브·교육 영상 상단에 실시간으로 표시됩니다</span></div>
           <span id="tickerMessageCount">0 / 20개</span>
         </div>
         <form id="tickerMessageForm" class="ticker-admin-form">
@@ -69,7 +82,7 @@
         <div id="tickerMessageList" class="ticker-admin-list"></div>
       </section>
 
-      <section class="admin-card chat-policy-admin-card">
+      <section id="chatPolicyAdminCard" class="admin-card chat-policy-admin-card">
         <div class="console-heading">
           <div><h2>채팅 운영정책</h2><span>고정공지·슬로우 모드·금칙어를 실시간으로 적용합니다</span></div>
           <span id="chatPolicySavedAt">정책 불러오는 중</span>
@@ -93,6 +106,22 @@
         </form>
       </section>
 
+      <section id="subscriptionAdminCard" class="admin-card admin-admin-only">
+        <div class="console-heading">
+          <div><h2>정회원 구독 신청 관리</h2><span>계좌이체 입금 신청 내역을 확인하고 승인·거절합니다</span></div>
+          <span id="subscriptionRequestCount">0건</span>
+        </div>
+        <div id="subscriptionRequestList" class="moderation-list"></div>
+      </section>
+
+      <section id="referralPayoutAdminCard" class="admin-card admin-admin-only">
+        <div class="console-heading">
+          <div><h2>추천인 적립금 출금 관리</h2><span>파트너회원의 출금 신청을 확인하고 지급·거절합니다</span></div>
+          <span id="referralPayoutCount">0건</span>
+        </div>
+        <div id="referralPayoutList" class="moderation-list"></div>
+      </section>
+
       <div class="admin-grid">
         <section id="memberAdminCard" class="admin-card admin-admin-only">
           <div class="console-heading">
@@ -101,14 +130,14 @@
           <div id="memberList" class="member-list"></div>
         </section>
 
-        <section class="admin-card">
+        <section id="recentChatCard" class="admin-card">
           <div class="console-heading">
             <div><h2>최근 채팅</h2><span>최근 300개까지 보관</span></div>
           </div>
           <div id="adminMessageList" class="admin-message-list"></div>
         </section>
       </div>
-      <section class="admin-card admin-security-card admin-admin-only">
+      <section id="adminSecurityCard" class="admin-card admin-security-card admin-admin-only">
         <div class="console-heading">
           <div><h2>보안 설정</h2><span>운영자 비밀번호와 RTMP 송출 보안키를 관리합니다</span></div>
         </div>
@@ -122,30 +151,65 @@
             <div id="adminPasswordError" class="form-error hidden"></div>
           </form>
           <div class="security-panel">
-            <div class="security-panel-title"><strong>RTMP 송출 보안키</strong><span>StockCaster Live 전용 게시 인증</span></div>
+            <div class="security-panel-title"><strong>RTMP 송출 보안키</strong><span>에드가 해외선물아카데미 방송 전용 게시 인증</span></div>
             <label><span>보호된 스트림 키</span></label>
             <div class="secret-field">
               <input id="adminStreamKey" type="password" readonly value="불러오는 중...">
               <button id="toggleAdminStreamKey" type="button">보기</button>
               <button id="copyAdminStreamKey" type="button">복사</button>
             </div>
-            <p class="security-help">보안키를 재발급하면 이전 키로는 새 방송을 시작할 수 없습니다. 새 키를 StockCaster Live에 다시 저장해 주세요.</p>
+            <p class="security-help">보안키를 재발급하면 이전 키로는 새 방송을 시작할 수 없습니다. 새 키를 방송 프로그램에 다시 저장해 주세요.</p>
             <button id="rotateBroadcastKey" class="rotate-key-button" type="button">새 보안키 발급</button>
           </div>
         </div>
       </section>
-      <section class="admin-card admin-replay-card admin-admin-only">
+      <section id="adminEducationCard" class="admin-card admin-education-card admin-admin-only">
         <div class="console-heading">
-          <div><h2>다시보기 관리</h2><span>제목과 회원 공개 여부를 설정합니다</span></div>
-          <a class="small-refresh admin-preview-link" href="/replays" target="_blank" rel="noopener">회원 페이지 ↗</a>
+          <div><h2>교육 영상 관리</h2><span>회원에게 보여줄 강의 영상을 업로드하고 공개 여부를 설정합니다</span></div>
+          <a class="small-refresh admin-preview-link" href="/education" target="_blank" rel="noopener">회원 페이지 ↗</a>
         </div>
-        <div id="adminReplayList" class="admin-replay-list"></div>
+        <form id="eduUploadForm" class="edu-upload-form">
+          <div class="edu-upload-title">
+            <span>제목</span>
+            <div class="rich-text-toolbar">
+              <input id="eduUploadTitleColor" type="color" class="rt-color" title="글자 색상" value="#1a1a1a">
+              <select id="eduUploadTitleSize" class="rt-size" title="글자 크기">
+                <option value="14px">작게</option>
+                <option value="16px" selected>보통</option>
+                <option value="20px">크게</option>
+                <option value="26px">아주 크게</option>
+              </select>
+            </div>
+            <div id="eduUploadTitle" class="rich-text-editor rich-text-editor-singleline" contenteditable="true" data-placeholder="예: 해외선물 기초 1강 - 증거금이란"></div>
+          </div>
+          <div class="edu-upload-description">
+            <span>설명 (선택)</span>
+            <div class="rich-text-toolbar">
+              <input id="eduUploadDescColor" type="color" class="rt-color" title="글자 색상" value="#1a1a1a">
+              <select id="eduUploadDescSize" class="rt-size" title="글자 크기">
+                <option value="14px">작게</option>
+                <option value="16px" selected>보통</option>
+                <option value="20px">크게</option>
+                <option value="26px">아주 크게</option>
+              </select>
+              <span class="rt-hint">글자를 선택한 뒤 색상·크기를 고르면 선택한 부분에만, 선택하지 않으면 전체에 적용됩니다</span>
+            </div>
+            <div id="eduUploadDescription" class="rich-text-editor" contenteditable="true" data-placeholder="영상에 대한 간단한 설명"></div>
+          </div>
+          <label class="edu-upload-file"><span>영상 파일</span><input id="eduUploadFile" type="file" accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v" required></label>
+          <div class="edu-upload-actions">
+            <span id="eduUploadProgress" class="edu-upload-progress hidden"></span>
+            <div id="eduUploadError" class="form-error hidden" role="alert"></div>
+            <button id="eduUploadButton" class="replay-save-button" type="submit">영상 업로드</button>
+          </div>
+        </form>
+        <div id="adminEducationList" class="admin-replay-list"></div>
       </section>
-      <section class="admin-card moderation-card">
+      <section id="moderationAdminCard" class="admin-card moderation-card">
         <div class="console-heading"><div><h2>회원 신고 관리</h2><span>접수된 채팅 신고를 확인하고 처리합니다</span></div><span id="reportCount">0건</span></div>
         <div id="reportList" class="moderation-list"></div>
       </section>
-      <section class="admin-card admin-activity-card admin-admin-only">
+      <section id="adminActivityCard" class="admin-card admin-activity-card admin-admin-only">
         <div class="console-heading"><div><h2>관리자 활동 로그</h2><span>권한 변경·채팅 조치·신고 처리를 기록합니다</span></div></div>
         <div id="activityLogList" class="activity-log-list"></div>
       </section>

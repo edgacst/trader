@@ -1,5 +1,6 @@
 using System.IO;
 using System.IO.Pipes;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 
 namespace StockCasterLive;
@@ -16,8 +17,9 @@ namespace StockCasterLive;
 /// 구조로 바꿨다. 화면도 같은 이유로, ffmpeg에 gdigrab 입력을 여러 개(메인+오버레이
 /// 개수만큼) 동시에 열어 필터그래프 안에서 합치게 하지 않고, 이 앱이 GDI로 각 영역을
 /// 메인 화면은 GDI, 오버레이 창은 Windows Graphics Capture로 받아 합성한 뒤 ffmpeg에는 완성된 화면 '하나'만 raw 프레임으로 준다.
-/// ffmpeg 입장에서는 지금의 단일 gdigrab 입력과 완전히 동일하게 보이므로, 뒤쪽의
-/// 민감정보 모자이크 필터/인코더 설정은 전혀 바뀌지 않는다.
+/// ffmpeg에는 장면 전환에도 크기가 고정된 완성 프레임 하나만 전달한다. 장면별
+/// 소스·오버레이·민감정보 모자이크는 이 합성기에서 함께 적용해 방송과 녹화가 같은
+/// 화면을 사용하게 한다.
 /// </summary>
 public sealed class VideoCompositor : IDisposable
 {
@@ -46,6 +48,9 @@ public sealed class VideoCompositor : IDisposable
     [DllImport("gdi32.dll")]
     private static extern bool BitBlt(nint hdcDest, int xDest, int yDest, int width, int height,
         nint hdcSource, int xSource, int ySource, uint rasterOperation);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool PatBlt(nint hdc, int x, int y, int width, int height, uint rasterOperation);
 
     [DllImport("gdi32.dll")]
     private static extern bool StretchBlt(nint hdcDest, int xDest, int yDest, int destWidth, int destHeight,
@@ -90,20 +95,25 @@ public sealed class VideoCompositor : IDisposable
 
     private const uint Srccopy = 0x00CC0020;
     private const uint CaptureBlt = 0x40000000;
+    private const uint Blackness = 0x00000042;
     private const int HalftoneStretchMode = 4;
 
-    private readonly CaptureRegion _mainRegion;
-    private readonly OverlayRegion? _mainWindowSource;
-    // readonly가 아니다 — 방송 중에 오버레이를 추가/삭제/드래그로 옮기거나 크기를
-    // 바꿔도 그게 실제 송출 화면에 반영되게 하려면, 이미 시작된 합성기가 들고 있는
-    // 목록 자체를 바꿀 수 있어야 한다. UpdateOverlays()로 참조를 통째로 교체하는
-    // 방식이라(필드에 새 리스트를 대입) UI 스레드가 교체하는 동안 타이머 스레드가
-    // foreach로 읽고 있어도 안전하다 — 한쪽은 옛 리스트를, 다른 쪽은 새 리스트를
-    // 보게 될 뿐 깨진 상태를 보는 일은 없다.
-    private volatile IReadOnlyList<OverlayRegion> _overlays;
+    private sealed record CompositeScene(
+        CaptureRegion MainRegion,
+        OverlayRegion? MainWindowSource,
+        OverlayRegion[] CaptureSources,
+        PrivacyMask[] PrivacyMasks);
+
+    private readonly record struct ContentBounds(int X, int Y, int Width, int Height);
+
+    private volatile CompositeScene _scene;
+    private readonly int _width;
+    private readonly int _height;
     private readonly object _overlayCaptureSync = new();
     private readonly Dictionary<nint, OverlayWindowCapture> _overlayCaptures = new();
     private readonly Dictionary<OverlayCropKey, OverlayWindowCapture.PixelFrame> _lastGoodOverlayFrames = new();
+    private readonly Dictionary<nint, (int Width, int Height, long CheckedAt, CaptureRegion? Bounds)> _captureBoundsCache = new();
+    private readonly Dictionary<OverlayCropKey, (long CheckedAt, CaptureRegion Region, bool Occluded)> _occlusionCache = new();
     private readonly HashSet<OverlayCropKey> _reportedOccludedOverlays = new();
     private readonly HashSet<OverlayCropKey> _reportedPrintWindowOverlays = new();
     private readonly HashSet<OverlayCropKey> _reportedFrozenOverlays = new();
@@ -117,7 +127,7 @@ public sealed class VideoCompositor : IDisposable
     private NamedPipeServerStream? _pipeServer;
     private byte[]? _frameBuffer;
     private int _pumping; // 0/1 — 이전 틱이 아직 처리 중이면 이번 틱은 건너뛴다(밀림 누적 방지).
-    private bool _disposed;
+    private int _disposed;
     private long _frameCount;
     private long _captureFailureCount;
 
@@ -143,34 +153,45 @@ public sealed class VideoCompositor : IDisposable
         double Width,
         double Height);
 
+    private static readonly long CaptureGeometryCacheTicks = Stopwatch.Frequency / 4;
+
     public event Action<string>? CompositorWarning;
 
     public VideoCompositor(
         CaptureRegion mainRegion,
         IReadOnlyList<OverlayRegion> overlays,
         int frameRate,
-        OverlayRegion? mainWindowSource = null)
+        OverlayRegion? mainWindowSource = null,
+        IReadOnlyList<PrivacyMask>? privacyMasks = null,
+        int? outputWidth = null,
+        int? outputHeight = null)
     {
-        _mainRegion = mainRegion;
-        _mainWindowSource = mainWindowSource;
-        _overlays = overlays.ToArray();
+        _width = outputWidth ?? mainRegion.Width;
+        _height = outputHeight ?? mainRegion.Height;
+        _scene = new CompositeScene(
+            mainRegion,
+            mainWindowSource,
+            ComposeCaptureSources(mainWindowSource, overlays),
+            privacyMasks?.ToArray() ?? Array.Empty<PrivacyMask>());
         _frameRate = frameRate;
     }
 
-    private IReadOnlyList<OverlayRegion> ComposeCaptureSources(IReadOnlyList<OverlayRegion> overlays)
+    private static OverlayRegion[] ComposeCaptureSources(
+        OverlayRegion? mainWindowSource,
+        IReadOnlyList<OverlayRegion> overlays)
     {
-        if (_mainWindowSource is null)
+        if (mainWindowSource is null)
             return overlays.ToArray();
 
         var combined = new OverlayRegion[overlays.Count + 1];
-        combined[0] = _mainWindowSource;
+        combined[0] = mainWindowSource;
         for (int index = 0; index < overlays.Count; index++)
             combined[index + 1] = overlays[index];
         return combined;
     }
 
-    public int Width => _mainRegion.Width;
-    public int Height => _mainRegion.Height;
+    public int Width => _width;
+    public int Height => _height;
     public string FfmpegPixelFormat => "bgra";
     public string PipePath => $@"\\.\pipe\{_pipeName}";
 
@@ -180,23 +201,42 @@ public sealed class VideoCompositor : IDisposable
     /// </summary>
     public void UpdateOverlays(IReadOnlyList<OverlayRegion> overlays)
     {
-        SyncOverlayCaptureSessions(overlays);
+        CompositeScene current = _scene;
+        UpdateScene(current.MainRegion, current.MainWindowSource, overlays, current.PrivacyMasks);
     }
 
-    private void SyncOverlayCaptureSessions(IReadOnlyList<OverlayRegion> overlays)
+    public void UpdateScene(
+        CaptureRegion mainRegion,
+        OverlayRegion? mainWindowSource,
+        IReadOnlyList<OverlayRegion> overlays,
+        IReadOnlyList<PrivacyMask> privacyMasks)
     {
-        OverlayRegion[] snapshot = ComposeCaptureSources(overlays).ToArray();
-        _overlays = snapshot;
-        if (_disposed)
+        if (Volatile.Read(ref _disposed) != 0)
+            return;
+
+        var nextScene = new CompositeScene(
+            mainRegion,
+            mainWindowSource,
+            ComposeCaptureSources(mainWindowSource, overlays),
+            privacyMasks.Where(mask => mask.X >= 0 && mask.Y >= 0 && mask.Width > 0 && mask.Height > 0 &&
+                                       mask.X + mask.Width <= 1.000001 && mask.Y + mask.Height <= 1.000001).ToArray());
+        _scene = nextScene;
+        SyncOverlayCaptureSessions(nextScene.CaptureSources);
+    }
+
+    private void SyncOverlayCaptureSessions(IReadOnlyList<OverlayRegion> snapshot)
+    {
+        if (Volatile.Read(ref _disposed) != 0)
             return;
 
         lock (_overlayCaptureSync)
         {
-            var activeHandles = snapshot
+            OverlayRegion[] visibleSources = snapshot.Where(overlay => overlay.IsVisible).ToArray();
+            var activeHandles = visibleSources
                 .Select(overlay => overlay.SourceWindowHandle)
                 .Where(handle => handle != 0)
                 .ToHashSet();
-            var activeCrops = snapshot
+            var activeCrops = visibleSources
                 .Select(overlay => new OverlayCropKey(
                     overlay.SourceWindowHandle,
                     overlay.SourceCropX,
@@ -212,7 +252,11 @@ public sealed class VideoCompositor : IDisposable
                 _reportedOccludedOverlays.Remove(staleKey);
                 _reportedPrintWindowOverlays.Remove(staleKey);
                 _reportedFrozenOverlays.Remove(staleKey);
+                _occlusionCache.Remove(staleKey);
             }
+
+            foreach (nint staleHandle in _captureBoundsCache.Keys.Where(handle => !activeHandles.Contains(handle)).ToArray())
+                _captureBoundsCache.Remove(staleHandle);
 
             foreach (nint staleHandle in _overlayCaptures.Keys.Where(handle => !activeHandles.Contains(handle)).ToArray())
             {
@@ -230,7 +274,7 @@ public sealed class VideoCompositor : IDisposable
 
                 try
                 {
-                    var capture = new OverlayWindowCapture(handle);
+                    var capture = new OverlayWindowCapture(handle, _frameRate);
                     capture.Warning += warning => CompositorWarning?.Invoke(warning);
                     _overlayCaptures.Add(handle, capture);
                     string title = WindowCaptureService.GetWindowTitle(handle);
@@ -243,6 +287,39 @@ public sealed class VideoCompositor : IDisposable
                 }
             }
         }
+    }
+
+    private CaptureRegion? GetCachedCaptureBounds(nint windowHandle, int width, int height)
+    {
+        long now = Stopwatch.GetTimestamp();
+        lock (_overlayCaptureSync)
+        {
+            if (_captureBoundsCache.TryGetValue(windowHandle, out var cached) &&
+                cached.Width == width && cached.Height == height &&
+                now - cached.CheckedAt < CaptureGeometryCacheTicks)
+                return cached.Bounds;
+        }
+
+        CaptureRegion? bounds = WindowCaptureService.GetWindowCaptureBounds(windowHandle, width, height);
+        lock (_overlayCaptureSync)
+            _captureBoundsCache[windowHandle] = (width, height, now, bounds);
+        return bounds;
+    }
+
+    private bool GetCachedOcclusion(OverlayCropKey key, CaptureRegion screenRegion)
+    {
+        long now = Stopwatch.GetTimestamp();
+        lock (_overlayCaptureSync)
+        {
+            if (_occlusionCache.TryGetValue(key, out var cached) &&
+                cached.Region == screenRegion && now - cached.CheckedAt < CaptureGeometryCacheTicks)
+                return cached.Occluded;
+        }
+
+        bool occluded = WindowCaptureService.IsRegionOccluded(key.WindowHandle, screenRegion);
+        lock (_overlayCaptureSync)
+            _occlusionCache[key] = (CheckedAt: now, Region: screenRegion, Occluded: occluded);
+        return occluded;
     }
 
     public void Start()
@@ -281,7 +358,7 @@ public sealed class VideoCompositor : IDisposable
             ReleaseDC(0, screenDc);
         }
 
-        SyncOverlayCaptureSessions(_overlays);
+        SyncOverlayCaptureSessions(_scene.CaptureSources);
 
         int frameBytes = Width * Height * 4;
         _frameBuffer = GC.AllocateUninitializedArray<byte>(frameBytes);
@@ -291,15 +368,27 @@ public sealed class VideoCompositor : IDisposable
             _pipeName, PipeDirection.Out, 1,
             PipeTransmissionMode.Byte, PipeOptions.Asynchronous,
             inBufferSize: 0, outBufferSize: pipeBufferBytes);
-        _ = _pipeServer.WaitForConnectionAsync();
+        _ = ObservePipeConnectionAsync(_pipeServer);
 
         int intervalMs = Math.Max(1, 1000 / _frameRate);
         _pumpTimer = new Timer(PumpFrame, null, 0, intervalMs);
     }
 
+    private static async Task ObservePipeConnectionAsync(NamedPipeServerStream pipe)
+    {
+        try
+        {
+            await pipe.WaitForConnectionAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            // FFmpeg can fail or stop before it connects; disposing the pipe is expected.
+        }
+    }
+
     private void PumpFrame(object? state)
     {
-        if (_disposed)
+        if (Volatile.Read(ref _disposed) != 0)
             return;
 
         if (Interlocked.Exchange(ref _pumping, 1) == 1)
@@ -312,20 +401,22 @@ public sealed class VideoCompositor : IDisposable
             if (pipe is null || buffer is null || !pipe.IsConnected)
                 return;
 
-            if (!ComposeFrame())
+            CompositeScene scene = _scene;
+            if (!ComposeFrame(scene))
             {
                 Interlocked.Increment(ref _captureFailureCount);
                 return;
             }
 
             Marshal.Copy(_dibBits, buffer, 0, buffer.Length);
+            ApplyPrivacyMasks(buffer, scene.PrivacyMasks, GetContentBounds(scene.MainRegion));
 
             try
             {
                 pipe.Write(buffer, 0, buffer.Length);
                 Interlocked.Increment(ref _frameCount);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException)
             {
                 // 상대쪽(ffmpeg)이 아직 파이프를 다 안 읽었거나 연결이 끊긴 경우 —
                 // 다음 틱에서 다시 시도한다. 오디오 쪽(AudioMixer)과 달리 비디오는
@@ -463,21 +554,30 @@ public sealed class VideoCompositor : IDisposable
         Math.Abs(first[firstOffset + 1] - second[secondOffset + 1]) > 48 ||
         Math.Abs(first[firstOffset + 2] - second[secondOffset + 2]) > 48;
 
-    private bool ComposeFrame()
+    private bool ComposeFrame(CompositeScene scene)
     {
+        CaptureRegion mainRegion = scene.MainRegion;
+        OverlayRegion? mainWindowSource = scene.MainWindowSource;
+        ContentBounds content = GetContentBounds(mainRegion);
         // A window-backed main source must never seed the output with desktop pixels:
         // until its first WGC/PrintWindow frame arrives, keep the last frame (black at
         // startup) instead of briefly broadcasting whichever window covers it.
-        nint screenDc = _mainWindowSource is null ? GetDC(0) : 0;
-        if (_mainWindowSource is null && screenDc == 0)
+        nint screenDc = mainWindowSource is null ? GetDC(0) : 0;
+        if (mainWindowSource is null && screenDc == 0)
             return false;
 
         try
         {
-            // 1) 메인 영역을 캔버스 전체에 그대로(1:1) 그린다.
-            if (_mainWindowSource is null &&
-                !BitBlt(_memoryDc, 0, 0, Width, Height,
-                    screenDc, _mainRegion.X, _mainRegion.Y, Srccopy | CaptureBlt))
+            if (!PatBlt(_memoryDc, 0, 0, Width, Height, Blackness))
+                return false;
+
+            SetStretchBltMode(_memoryDc, HalftoneStretchMode);
+            // 1) 원본 비율을 유지해 고정 출력 캔버스 안에 맞춘다. 장면마다 원본 크기가
+            //    달라도 ffmpeg 입력 크기를 바꾸지 않으며, 16:9와 비율이 달라도 왜곡하지 않는다.
+            if (mainWindowSource is null &&
+                !StretchBlt(_memoryDc, content.X, content.Y, content.Width, content.Height,
+                    screenDc, mainRegion.X, mainRegion.Y, mainRegion.Width, mainRegion.Height,
+                    Srccopy | CaptureBlt))
                 return false;
 
             // 2) 오버레이들을 등록된 순서대로 그 위에 겹쳐 그린다 — 나중에 등록한
@@ -486,16 +586,25 @@ public sealed class VideoCompositor : IDisposable
             //    저장되어 있으므로, 매 프레임 그 창의 현재 위치를 다시 확인해 창을
             //    옮기거나 크기를 바꿔도 오버레이가 따라오게 한다. 창이 닫혔거나
             //    최소화되어 있으면 이번 프레임엔 그 오버레이만 건너뛴다.
-            SetStretchBltMode(_memoryDc, HalftoneStretchMode);
-            foreach (OverlayRegion overlay in _overlays)
+            for (int sourceIndex = 0; sourceIndex < scene.CaptureSources.Length; sourceIndex++)
             {
-                if (!WindowCaptureService.IsWindowAvailable(overlay.SourceWindowHandle))
+                OverlayRegion overlay = scene.CaptureSources[sourceIndex];
+                if (!overlay.IsVisible || !WindowCaptureService.IsWindowAvailable(overlay.SourceWindowHandle))
                     continue;
 
-                int destX = (int)Math.Round(Math.Clamp(overlay.X, 0, 1) * Width);
-                int destY = (int)Math.Round(Math.Clamp(overlay.Y, 0, 1) * Height);
-                int destW = Math.Max(1, (int)Math.Round(Math.Clamp(overlay.Width, 0, 1) * Width));
-                int destH = Math.Max(1, (int)Math.Round(Math.Clamp(overlay.Height, 0, 1) * Height));
+                bool isMainWindow = mainWindowSource is not null && sourceIndex == 0;
+                int destX = isMainWindow
+                    ? content.X
+                    : content.X + (int)Math.Round(Math.Clamp(overlay.X, 0, 1) * content.Width);
+                int destY = isMainWindow
+                    ? content.Y
+                    : content.Y + (int)Math.Round(Math.Clamp(overlay.Y, 0, 1) * content.Height);
+                int destW = isMainWindow
+                    ? content.Width
+                    : Math.Max(1, (int)Math.Round(Math.Clamp(overlay.Width, 0, 1) * content.Width));
+                int destH = isMainWindow
+                    ? content.Height
+                    : Math.Max(1, (int)Math.Round(Math.Clamp(overlay.Height, 0, 1) * content.Height));
 
                 OverlayWindowCapture? windowCapture;
                 OverlayWindowCapture.PixelFrame? capturedFrame;
@@ -527,7 +636,7 @@ public sealed class VideoCompositor : IDisposable
                 nint scratchDc = 0;
                 if (capturedFrame is not null)
                 {
-                    CaptureRegion? captureBounds = WindowCaptureService.GetWindowCaptureBounds(
+                    CaptureRegion? captureBounds = GetCachedCaptureBounds(
                         overlay.SourceWindowHandle, sourceWidth, sourceHeight);
                     if (windowCapture is not null && captureBounds is not null)
                     {
@@ -535,8 +644,8 @@ public sealed class VideoCompositor : IDisposable
                         int screenCropY = captureBounds.Y + (int)Math.Round(cropY * captureBounds.Height / (double)sourceHeight);
                         int screenCropWidth = Math.Max(1, (int)Math.Round(cropW * captureBounds.Width / (double)sourceWidth));
                         int screenCropHeight = Math.Max(1, (int)Math.Round(cropH * captureBounds.Height / (double)sourceHeight));
-                        bool occluded = WindowCaptureService.IsRegionOccluded(
-                            overlay.SourceWindowHandle,
+                        bool occluded = GetCachedOcclusion(
+                            cacheKey,
                             new CaptureRegion(screenCropX, screenCropY, screenCropWidth, screenCropHeight));
 
                         OverlayWindowCapture.PixelFrame? lastGoodFrame;
@@ -666,17 +775,72 @@ public sealed class VideoCompositor : IDisposable
         }
     }
 
+    private ContentBounds GetContentBounds(CaptureRegion source)
+    {
+        double scale = Math.Min(Width / (double)Math.Max(1, source.Width),
+            Height / (double)Math.Max(1, source.Height));
+        int contentWidth = Math.Clamp((int)Math.Round(source.Width * scale), 1, Width);
+        int contentHeight = Math.Clamp((int)Math.Round(source.Height * scale), 1, Height);
+        return new ContentBounds(
+            (Width - contentWidth) / 2,
+            (Height - contentHeight) / 2,
+            contentWidth,
+            contentHeight);
+    }
+
+    private void ApplyPrivacyMasks(byte[] frame, IReadOnlyList<PrivacyMask> masks, ContentBounds content)
+    {
+        const int mosaicBlockSize = 16;
+        foreach (PrivacyMask mask in masks)
+        {
+            int left = Math.Clamp(content.X + (int)Math.Floor(mask.X * content.Width), content.X, content.X + content.Width - 1);
+            int top = Math.Clamp(content.Y + (int)Math.Floor(mask.Y * content.Height), content.Y, content.Y + content.Height - 1);
+            int right = Math.Clamp(content.X + (int)Math.Ceiling((mask.X + mask.Width) * content.Width), left + 1, content.X + content.Width);
+            int bottom = Math.Clamp(content.Y + (int)Math.Ceiling((mask.Y + mask.Height) * content.Height), top + 1, content.Y + content.Height);
+
+            for (int blockY = top; blockY < bottom; blockY += mosaicBlockSize)
+            {
+                int blockBottom = Math.Min(bottom, blockY + mosaicBlockSize);
+                for (int blockX = left; blockX < right; blockX += mosaicBlockSize)
+                {
+                    int blockRight = Math.Min(right, blockX + mosaicBlockSize);
+                    int sampleX = blockX + (blockRight - blockX) / 2;
+                    int sampleY = blockY + (blockBottom - blockY) / 2;
+                    int sampleOffset = (sampleY * Width + sampleX) * 4;
+                    byte blue = frame[sampleOffset];
+                    byte green = frame[sampleOffset + 1];
+                    byte red = frame[sampleOffset + 2];
+
+                    for (int y = blockY; y < blockBottom; y++)
+                    {
+                        int pixelOffset = (y * Width + blockX) * 4;
+                        for (int x = blockX; x < blockRight; x++, pixelOffset += 4)
+                        {
+                            frame[pixelOffset] = blue;
+                            frame[pixelOffset + 1] = green;
+                            frame[pixelOffset + 2] = red;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     public void Dispose()
     {
-        if (_disposed)
+        if (Interlocked.Exchange(ref _disposed, 1) != 0)
             return;
-        _disposed = true;
 
-        _pumpTimer?.Dispose();
+        Timer? pumpTimer = _pumpTimer;
         _pumpTimer = null;
+        using var callbacksFinished = new ManualResetEvent(false);
+        if (pumpTimer is not null)
+            pumpTimer.Dispose(callbacksFinished);
 
         try { _pipeServer?.Dispose(); } catch { /* 이미 끊겼으면 무시 */ }
         _pipeServer = null;
+        if (pumpTimer is not null)
+            callbacksFinished.WaitOne();
 
         lock (_overlayCaptureSync)
         {
@@ -687,6 +851,8 @@ public sealed class VideoCompositor : IDisposable
             _reportedOccludedOverlays.Clear();
             _reportedPrintWindowOverlays.Clear();
             _reportedFrozenOverlays.Clear();
+            _captureBoundsCache.Clear();
+            _occlusionCache.Clear();
         }
 
         foreach (OverlayScratchBuffer scratch in _overlayScratchBuffers.Values)

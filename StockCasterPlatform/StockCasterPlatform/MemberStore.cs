@@ -24,11 +24,34 @@ public static class MemberTiers
         MemberRoles.Admin => "운영자",
         MemberRoles.Broadcaster => "방송 진행자",
         MemberRoles.ChatModerator => "채팅 관리자",
-        _ => member.Tier == Premium ? "프리미엄 회원" : "무료 회원"
+        _ => IsPremiumActive(member)
+            ? "프리미엄 회원"
+            : IsTrialActive(member) ? "무료체험 회원" : "무료 회원"
     };
 
-    public static bool CanWatchLive(Member member) => true;
-    public static bool CanWatchReplay(Member member) => member.Role is MemberRoles.Admin or MemberRoles.Broadcaster || member.Tier == Premium;
+    // 신규 가입 시 7일간 정회원과 동일한 권한(라이브·차트보기·교육영상)을 체험할 수
+    // 있게 해주는 기간. 체험 기간이 지나면 이 조건은 자동으로 false가 되어, 별도의
+    // 배치 작업 없이도 무료회원 권한으로 자연스럽게 돌아간다(등급 Tier 자체는 계속
+    // Free로 유지되고, 이 체험 기간만 임시로 프리미엄과 동등한 접근을 얹어준다).
+    public static bool IsTrialActive(Member member) =>
+        member.TrialEndsAt is { } trialEndsAt && trialEndsAt > DateTimeOffset.Now;
+
+    // 구독 신청(입금 승인)으로 부여된 프리미엄은 PremiumExpiresAt에 만료 시각이
+    // 찍힌다. 관리자가 수동으로 등급만 Premium으로 올려준 경우에는 PremiumExpiresAt이
+    // NULL로 남아 있어 만료 없이 계속 프리미엄으로 취급한다.
+    public static bool IsPremiumActive(Member member) =>
+        member.Tier == Premium && (member.PremiumExpiresAt is null || member.PremiumExpiresAt > DateTimeOffset.Now);
+
+    // 라이브 방송·차트보기(마켓 위젯)·교육 영상은 모두 정회원 전용 콘텐츠다.
+    // 무료회원에게는 신규 가입 후 1주일 동안만 정회원과 동일하게 열어준다.
+    public static bool CanWatchLive(Member member) =>
+        member.Role is MemberRoles.Admin or MemberRoles.Broadcaster || IsPremiumActive(member) || IsTrialActive(member);
+
+    public static bool CanWatchReplay(Member member) =>
+        member.Role is MemberRoles.Admin or MemberRoles.Broadcaster || IsPremiumActive(member) || IsTrialActive(member);
+
+    public static bool CanWatchEducation(Member member) =>
+        member.Role is MemberRoles.Admin or MemberRoles.Broadcaster || IsPremiumActive(member) || IsTrialActive(member);
 }
 
 public static class MemberRoles
@@ -66,6 +89,7 @@ public sealed record Member(
     string Username,
     string DisplayName,
     string Email,
+    string PhoneNumber,
     bool EmailVerified,
     string PasswordHash,
     string PasswordSalt,
@@ -74,13 +98,18 @@ public sealed record Member(
     bool IsMuted,
     DateTimeOffset? MutedUntil,
     string Tier,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    DateTimeOffset? TrialEndsAt,
+    string? SubscriptionPlan,
+    DateTimeOffset? PremiumExpiresAt,
+    Guid? ReferredByMemberId);
 
 public sealed record MemberView(
     Guid Id,
     string Username,
     string DisplayName,
     string Email,
+    string PhoneNumber,
     bool EmailVerified,
     bool IsAdmin,
     string Role,
@@ -91,7 +120,14 @@ public sealed record MemberView(
     string TierLabel,
     bool CanWatchLive,
     bool CanWatchReplay,
-    DateTimeOffset CreatedAt);
+    bool CanWatchEducation,
+    DateTimeOffset? TrialEndsAt,
+    bool IsTrialActive,
+    string? SubscriptionPlan,
+    DateTimeOffset? PremiumExpiresAt,
+    bool IsPremiumActive,
+    DateTimeOffset CreatedAt,
+    Guid? ReferredByMemberId);
 
 public sealed record MemberResult(bool Success, string? Error, Member? Member)
 {
@@ -146,6 +182,7 @@ public sealed partial class MemberStore
                         Username TEXT NOT NULL COLLATE NOCASE UNIQUE,
                         DisplayName TEXT NOT NULL COLLATE NOCASE UNIQUE,
                         Email TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                        PhoneNumber TEXT NOT NULL DEFAULT '',
                         EmailVerified INTEGER NOT NULL DEFAULT 0,
                         PasswordHash TEXT NOT NULL,
                         PasswordSalt TEXT NOT NULL,
@@ -166,6 +203,7 @@ public sealed partial class MemberStore
 
             await EnsureColumnAsync(connection, "Members", "MutedUntil", "TEXT NULL", cancellationToken);
             await EnsureColumnAsync(connection, "Members", "Email", "TEXT NOT NULL DEFAULT ''", cancellationToken);
+            await EnsureColumnAsync(connection, "Members", "PhoneNumber", "TEXT NOT NULL DEFAULT ''", cancellationToken);
             await EnsureColumnAsync(connection, "Members", "EmailVerified", "INTEGER NOT NULL DEFAULT 0", cancellationToken);
             await EnsureColumnAsync(connection, "Members", "Role", "TEXT NOT NULL DEFAULT 'Member'", cancellationToken);
             await EnsureColumnAsync(connection, "Members", "EmailVerificationTokenHash", "TEXT NULL", cancellationToken);
@@ -174,6 +212,19 @@ public sealed partial class MemberStore
             await EnsureColumnAsync(connection, "Members", "PasswordResetExpiresAt", "TEXT NULL", cancellationToken);
             await EnsureColumnAsync(connection, "Members", "TermsAcceptedAt", "TEXT NULL", cancellationToken);
             await EnsureColumnAsync(connection, "Members", "PrivacyAcceptedAt", "TEXT NULL", cancellationToken);
+            // 신규 가입 회원의 1주일 무료체험 종료 시각. 기존 회원에게는 소급 적용되지
+            // 않도록 이 컬럼은 NULL을 기본값으로 두고, 회원가입 시(RegisterAsync)에만
+            // 채워준다.
+            await EnsureColumnAsync(connection, "Members", "TrialEndsAt", "TEXT NULL", cancellationToken);
+            // 유료 구독(라이트/블루/다이아몬드/프리미엄) 신청이 승인되면 채워지는
+            // 플랜 키와 만료 시각. 관리자가 수동으로 등급만 올려준 회원은 이 두 값이
+            // 계속 NULL로 남으며, MemberTiers.IsPremiumActive에서 만료 없음으로 취급한다.
+            await EnsureColumnAsync(connection, "Members", "SubscriptionPlan", "TEXT NULL", cancellationToken);
+            await EnsureColumnAsync(connection, "Members", "PremiumExpiresAt", "TEXT NULL", cancellationToken);
+            // 회원가입 시 입력한 추천인의 Id. 선택 입력이라 대부분 NULL이며, 이 값이
+            // 있는 회원의 구독 신청이 승인될 때마다 Program.cs가 ReferralStore를 통해
+            // 추천인에게 적립금을 지급한다.
+            await EnsureColumnAsync(connection, "Members", "ReferredByMemberId", "TEXT NULL", cancellationToken);
             await using (SqliteCommand roleMigration = connection.CreateCommand())
             {
                 roleMigration.CommandText = "UPDATE Members SET Role = 'Admin' WHERE IsAdmin = 1 AND Role <> 'Admin'";
@@ -195,14 +246,17 @@ public sealed partial class MemberStore
         string username,
         string displayName,
         string email,
+        string phoneNumber,
         string password,
         bool termsAccepted,
         bool privacyAccepted,
+        string? referrerCode,
         CancellationToken cancellationToken)
     {
         username = NormalizeUsername(username);
         displayName = displayName.Trim();
         email = email.Trim().ToLowerInvariant();
+        phoneNumber = (phoneNumber ?? string.Empty).Trim();
 
         if (!UsernamePattern().IsMatch(username))
             return MemberResult.Fail("아이디는 영문 소문자, 숫자, 마침표, 밑줄을 사용해 4~20자로 입력해 주세요.");
@@ -210,6 +264,8 @@ public sealed partial class MemberStore
             return MemberResult.Fail("닉네임은 2~20자로 입력해 주세요.");
         if (!IsValidEmail(email))
             return MemberResult.Fail("사용 가능한 이메일 주소를 입력해 주세요.");
+        if (!IsValidPhoneNumber(phoneNumber))
+            return MemberResult.Fail("연락처를 숫자로 정확히 입력해 주세요. (예: 010-1234-5678)");
         if (!termsAccepted || !privacyAccepted)
             return MemberResult.Fail("이용약관과 개인정보처리방침에 동의해 주세요.");
         if (!IsValidPassword(password))
@@ -239,8 +295,22 @@ public sealed partial class MemberStore
                 }
             }
 
+            // 추천인 아이디는 선택 입력이다. 존재하지 않거나 운영자 계정을 가리키면
+            // 조용히 무시하고 그냥 일반 가입으로 진행한다 — 잘못 입력했다고 가입 자체를
+            // 막을 필요는 없다. 가입 시점의 회원은 아직 DB에 없으므로 자기 자신을
+            // 추천인으로 입력하는 경우는 애초에 걸리지 않는다(아이디 중복 검사에서 먼저 막힘).
+            Guid? referredByMemberId = null;
+            string normalizedReferrerCode = NormalizeUsername(referrerCode ?? string.Empty);
+            if (normalizedReferrerCode.Length > 0)
+            {
+                Member? referrer = await FindMemberAsync(connection, "Username = $value", normalizedReferrerCode, cancellationToken);
+                if (referrer is not null && !referrer.IsAdmin)
+                    referredByMemberId = referrer.Id;
+            }
+
             (string hash, string salt) = HashPassword(password);
-            var member = new Member(Guid.NewGuid(), username, displayName, email, false, hash, salt, false, MemberRoles.Member, false, null, MemberTiers.Free, DateTimeOffset.Now);
+            DateTimeOffset trialEndsAt = DateTimeOffset.Now.AddDays(7);
+            var member = new Member(Guid.NewGuid(), username, displayName, email, phoneNumber, false, hash, salt, false, MemberRoles.Member, false, null, MemberTiers.Free, DateTimeOffset.Now, trialEndsAt, null, null, referredByMemberId);
             await InsertMemberAsync(connection, member, false, cancellationToken);
             await using (SqliteCommand consentCommand = connection.CreateCommand())
             {
@@ -288,7 +358,26 @@ public sealed partial class MemberStore
         await using SqliteConnection connection = CreateConnection();
         await connection.OpenAsync(cancellationToken);
         await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = "SELECT Id, Username, DisplayName, Email, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt FROM Members ORDER BY IsAdmin DESC, Role, CreatedAt";
+        command.CommandText = "SELECT Id, Username, DisplayName, Email, PhoneNumber, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt, TrialEndsAt, SubscriptionPlan, PremiumExpiresAt, ReferredByMemberId FROM Members ORDER BY IsAdmin DESC, Role, CreatedAt";
+        await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
+        var members = new List<MemberView>();
+        while (await reader.ReadAsync(cancellationToken))
+            members.Add(ToView(ReadMember(reader)));
+        return members;
+    }
+
+    // 추천인 마이페이지에 "내가 추천한 회원" 목록을 보여주기 위한 조회.
+    // ReferralEarnings 테이블은 "결제가 승인된" 추천만 쌓이지만, 여기서는
+    // 가입만 하고 아직 결제 승인 전인 회원까지 전부 보여줘야 하므로
+    // Members 테이블의 ReferredByMemberId를 직접 조회한다.
+    public async Task<IReadOnlyList<MemberView>> GetReferredMembersAsync(Guid referrerId, CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken);
+        await using SqliteConnection connection = CreateConnection();
+        await connection.OpenAsync(cancellationToken);
+        await using SqliteCommand command = connection.CreateCommand();
+        command.CommandText = "SELECT Id, Username, DisplayName, Email, PhoneNumber, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt, TrialEndsAt, SubscriptionPlan, PremiumExpiresAt, ReferredByMemberId FROM Members WHERE ReferredByMemberId = $referrerId ORDER BY CreatedAt DESC";
+        command.Parameters.AddWithValue("$referrerId", referrerId.ToString("D"));
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         var members = new List<MemberView>();
         while (await reader.ReadAsync(cancellationToken))
@@ -332,6 +421,47 @@ public sealed partial class MemberStore
         return member is null
             ? MemberResult.Fail("운영자 계정의 등급은 변경할 수 없습니다.")
             : MemberResult.Ok(member);
+    }
+
+    // 구독 신청(계좌이체) 승인 시 호출된다. 이미 활성 상태인 프리미엄 기간이 남아
+    // 있으면 그 만료일부터 이어서 연장하고, 없으면 지금부터 개월 수를 더한다.
+    public async Task<MemberResult> GrantSubscriptionAsync(
+        Guid id,
+        string planKey,
+        int durationMonths,
+        CancellationToken cancellationToken)
+    {
+        await InitializeAsync(cancellationToken);
+        await _writeGate.WaitAsync(cancellationToken);
+        try
+        {
+            await using SqliteConnection connection = CreateConnection();
+            await connection.OpenAsync(cancellationToken);
+            Member? current = await FindMemberAsync(connection, "Id = $value", id.ToString("D"), cancellationToken);
+            if (current is null)
+                return MemberResult.Fail("회원을 찾을 수 없습니다.");
+
+            DateTimeOffset baseline = MemberTiers.IsPremiumActive(current) && current.PremiumExpiresAt is { } currentExpiry
+                ? currentExpiry
+                : DateTimeOffset.Now;
+            DateTimeOffset newExpiry = baseline.AddMonths(durationMonths);
+
+            await using SqliteCommand command = connection.CreateCommand();
+            command.CommandText = "UPDATE Members SET Tier = 'Premium', SubscriptionPlan = $planKey, PremiumExpiresAt = $premiumExpiresAt WHERE Id = $id";
+            command.Parameters.AddWithValue("$planKey", planKey);
+            command.Parameters.AddWithValue("$premiumExpiresAt", newExpiry.ToString("O"));
+            command.Parameters.AddWithValue("$id", id.ToString("D"));
+            await command.ExecuteNonQueryAsync(cancellationToken);
+
+            Member? updated = await FindMemberAsync(connection, "Id = $value", id.ToString("D"), cancellationToken);
+            return updated is null
+                ? MemberResult.Fail("회원 등급을 갱신하지 못했습니다.")
+                : MemberResult.Ok(updated);
+        }
+        finally
+        {
+            _writeGate.Release();
+        }
     }
 
     public async Task<MemberResult> SetRoleAsync(Guid id, string role, CancellationToken cancellationToken)
@@ -409,12 +539,12 @@ public sealed partial class MemberStore
             await using SqliteConnection connection = CreateConnection();
             await connection.OpenAsync(cancellationToken);
             Member? member = await FindMemberAsync(connection, "Id = $value", id.ToString("D"), cancellationToken);
-            if (member is null || !member.IsAdmin || !VerifyPassword(currentPassword, member.PasswordHash, member.PasswordSalt))
+            if (member is null || !VerifyPassword(currentPassword, member.PasswordHash, member.PasswordSalt))
                 return MemberResult.Fail("현재 비밀번호가 올바르지 않습니다.");
 
             (string hash, string salt) = HashPassword(newPassword);
             await using SqliteCommand command = connection.CreateCommand();
-            command.CommandText = "UPDATE Members SET PasswordHash = $hash, PasswordSalt = $salt WHERE Id = $id AND IsAdmin = 1";
+            command.CommandText = "UPDATE Members SET PasswordHash = $hash, PasswordSalt = $salt WHERE Id = $id";
             command.Parameters.AddWithValue("$hash", hash);
             command.Parameters.AddWithValue("$salt", salt);
             command.Parameters.AddWithValue("$id", id.ToString("D"));
@@ -616,6 +746,7 @@ public sealed partial class MemberStore
             member.Username,
             member.DisplayName,
             member.Email,
+            member.PhoneNumber,
             member.EmailVerified,
             member.IsAdmin,
             MemberRoles.Normalize(member.Role),
@@ -626,7 +757,14 @@ public sealed partial class MemberStore
             MemberTiers.Label(member),
             MemberTiers.CanWatchLive(member),
             MemberTiers.CanWatchReplay(member),
-            member.CreatedAt);
+            MemberTiers.CanWatchEducation(member),
+            member.TrialEndsAt,
+            MemberTiers.IsTrialActive(member),
+            member.SubscriptionPlan,
+            member.PremiumExpiresAt,
+            MemberTiers.IsPremiumActive(member),
+            member.CreatedAt,
+            member.ReferredByMemberId);
     }
 
     private async Task<Member?> UpdateMemberAsync(Guid id, string column, object value, CancellationToken cancellationToken)
@@ -678,6 +816,7 @@ public sealed partial class MemberStore
                         legacy.Username,
                         legacy.DisplayName,
                         $"legacy-{legacy.Id:N}@invalid.local",
+                        string.Empty,
                         false,
                         legacy.PasswordHash,
                         legacy.PasswordSalt,
@@ -686,7 +825,11 @@ public sealed partial class MemberStore
                         legacy.IsMuted,
                         null,
                         legacy.IsAdmin ? MemberTiers.Premium : MemberTiers.Free,
-                        legacy.CreatedAt);
+                        legacy.CreatedAt,
+                        null,
+                        null,
+                        null,
+                        null);
                     importedCount += await InsertMemberAsync(connection, member, true, cancellationToken);
                 }
             }
@@ -736,7 +879,7 @@ public sealed partial class MemberStore
         }
 
         (string hash, string salt) = HashPassword(password);
-        var admin = new Member(Guid.NewGuid(), username, displayName, $"admin-{Guid.NewGuid():N}@invalid.local", true, hash, salt, true, MemberRoles.Admin, false, null, MemberTiers.Premium, DateTimeOffset.Now);
+        var admin = new Member(Guid.NewGuid(), username, displayName, $"admin-{Guid.NewGuid():N}@invalid.local", string.Empty, true, hash, salt, true, MemberRoles.Admin, false, null, MemberTiers.Premium, DateTimeOffset.Now, null, null, null, null);
         await InsertMemberAsync(connection, admin, false, cancellationToken);
         _logger.LogInformation("초기 운영자 계정을 생성했습니다. 아이디: {Username}", username);
     }
@@ -786,14 +929,15 @@ public sealed partial class MemberStore
         await using SqliteCommand command = connection.CreateCommand();
         command.CommandText = $"""
             INSERT {(ignoreConflict ? "OR IGNORE " : string.Empty)}INTO Members
-                (Id, Username, DisplayName, Email, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt)
+                (Id, Username, DisplayName, Email, PhoneNumber, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt, TrialEndsAt, SubscriptionPlan, PremiumExpiresAt, ReferredByMemberId)
             VALUES
-                ($id, $username, $displayName, $email, $emailVerified, $passwordHash, $passwordSalt, $isAdmin, $role, $isMuted, $mutedUntil, $tier, $createdAt)
+                ($id, $username, $displayName, $email, $phoneNumber, $emailVerified, $passwordHash, $passwordSalt, $isAdmin, $role, $isMuted, $mutedUntil, $tier, $createdAt, $trialEndsAt, $subscriptionPlan, $premiumExpiresAt, $referredByMemberId)
             """;
         command.Parameters.AddWithValue("$id", member.Id.ToString("D"));
         command.Parameters.AddWithValue("$username", member.Username);
         command.Parameters.AddWithValue("$displayName", member.DisplayName);
         command.Parameters.AddWithValue("$email", member.Email);
+        command.Parameters.AddWithValue("$phoneNumber", member.PhoneNumber);
         command.Parameters.AddWithValue("$emailVerified", member.EmailVerified ? 1 : 0);
         command.Parameters.AddWithValue("$passwordHash", member.PasswordHash);
         command.Parameters.AddWithValue("$passwordSalt", member.PasswordSalt);
@@ -803,13 +947,17 @@ public sealed partial class MemberStore
         command.Parameters.AddWithValue("$mutedUntil", member.MutedUntil is null ? DBNull.Value : member.MutedUntil.Value.ToString("O"));
         command.Parameters.AddWithValue("$tier", MemberTiers.Normalize(member.Tier));
         command.Parameters.AddWithValue("$createdAt", member.CreatedAt.ToString("O"));
+        command.Parameters.AddWithValue("$trialEndsAt", member.TrialEndsAt is null ? DBNull.Value : member.TrialEndsAt.Value.ToString("O"));
+        command.Parameters.AddWithValue("$subscriptionPlan", member.SubscriptionPlan is null ? DBNull.Value : member.SubscriptionPlan);
+        command.Parameters.AddWithValue("$premiumExpiresAt", member.PremiumExpiresAt is null ? DBNull.Value : member.PremiumExpiresAt.Value.ToString("O"));
+        command.Parameters.AddWithValue("$referredByMemberId", member.ReferredByMemberId is null ? DBNull.Value : member.ReferredByMemberId.Value.ToString("D"));
         return await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     private static async Task<Member?> FindMemberAsync(SqliteConnection connection, string predicate, string value, CancellationToken cancellationToken)
     {
         await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT Id, Username, DisplayName, Email, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt FROM Members WHERE {predicate} LIMIT 1";
+        command.CommandText = $"SELECT Id, Username, DisplayName, Email, PhoneNumber, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt, TrialEndsAt, SubscriptionPlan, PremiumExpiresAt, ReferredByMemberId FROM Members WHERE {predicate} LIMIT 1";
         command.Parameters.AddWithValue("$value", value);
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadMember(reader) : null;
@@ -820,15 +968,20 @@ public sealed partial class MemberStore
         reader.GetString(1),
         reader.GetString(2),
         reader.GetString(3),
-        reader.GetInt32(4) != 0,
-        reader.GetString(5),
+        reader.GetString(4),
+        reader.GetInt32(5) != 0,
         reader.GetString(6),
-        reader.GetInt32(7) != 0,
-        MemberRoles.Normalize(reader.GetString(8)),
-        reader.GetInt32(9) != 0,
-        reader.IsDBNull(10) ? null : DateTimeOffset.Parse(reader.GetString(10), null, System.Globalization.DateTimeStyles.RoundtripKind),
-        MemberTiers.Normalize(reader.GetString(11)),
-        DateTimeOffset.Parse(reader.GetString(12), null, System.Globalization.DateTimeStyles.RoundtripKind));
+        reader.GetString(7),
+        reader.GetInt32(8) != 0,
+        MemberRoles.Normalize(reader.GetString(9)),
+        reader.GetInt32(10) != 0,
+        reader.IsDBNull(11) ? null : DateTimeOffset.Parse(reader.GetString(11), null, System.Globalization.DateTimeStyles.RoundtripKind),
+        MemberTiers.Normalize(reader.GetString(12)),
+        DateTimeOffset.Parse(reader.GetString(13), null, System.Globalization.DateTimeStyles.RoundtripKind),
+        reader.IsDBNull(14) ? null : DateTimeOffset.Parse(reader.GetString(14), null, System.Globalization.DateTimeStyles.RoundtripKind),
+        reader.IsDBNull(15) ? null : reader.GetString(15),
+        reader.IsDBNull(16) ? null : DateTimeOffset.Parse(reader.GetString(16), null, System.Globalization.DateTimeStyles.RoundtripKind),
+        reader.IsDBNull(17) ? null : Guid.Parse(reader.GetString(17)));
 
     private static async Task<Member?> FindMemberByTokenAsync(
         SqliteConnection connection,
@@ -842,7 +995,7 @@ public sealed partial class MemberStore
             ? "EmailVerificationExpiresAt"
             : "PasswordResetExpiresAt";
         await using SqliteCommand command = connection.CreateCommand();
-        command.CommandText = $"SELECT Id, Username, DisplayName, Email, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt FROM Members WHERE {hashColumn} = $hash AND {expiryColumn} > $now LIMIT 1";
+        command.CommandText = $"SELECT Id, Username, DisplayName, Email, PhoneNumber, EmailVerified, PasswordHash, PasswordSalt, IsAdmin, Role, IsMuted, MutedUntil, Tier, CreatedAt, TrialEndsAt, SubscriptionPlan, PremiumExpiresAt, ReferredByMemberId FROM Members WHERE {hashColumn} = $hash AND {expiryColumn} > $now LIMIT 1";
         command.Parameters.AddWithValue("$hash", HashToken(token));
         command.Parameters.AddWithValue("$now", DateTimeOffset.UtcNow.ToString("O"));
         await using SqliteDataReader reader = await command.ExecuteReaderAsync(cancellationToken);
@@ -868,6 +1021,9 @@ public sealed partial class MemberStore
             return false;
         }
     }
+
+    private static bool IsValidPhoneNumber(string phoneNumber) =>
+        PhoneNumberPattern().IsMatch(phoneNumber);
 
     private static string CreateToken() => Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
@@ -907,4 +1063,7 @@ public sealed partial class MemberStore
 
     [GeneratedRegex("^[a-z0-9._]{4,20}$", RegexOptions.CultureInvariant)]
     private static partial Regex UsernamePattern();
+
+    [GeneratedRegex(@"^[0-9+\-\s]{9,20}$", RegexOptions.CultureInvariant)]
+    private static partial Regex PhoneNumberPattern();
 }

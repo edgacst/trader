@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11142d">
+  <meta name="description" content="에드가의 해외선물아카데미 실시간 방송 화면에 나오는 차트 구성 요소와 보는 법을 설명합니다.">
+  <title>챠트설명 | 에드가 해외선물아카데미</title>
+  <link rel="stylesheet" href="/styles.css?v=20261005.1" onerror="setTimeout(() => { this.href = '/styles.css?v=20261005.1&amp;retry=' + Date.now(); }, 1200)">
+  <link rel="stylesheet" href="/landing.css?v=20261005.1">
+  <style>
+    /* 이 페이지 전용 — 실제 방송 챠트 화면 예시 이미지와 구성 설명 목록 */
+
+    /* 액자(마트) 프레임 — 은은한 배경 매트 + 가는 테두리 + 이중 그림자로
+       스크린샷을 "액자에 넣은 사진"처럼 보이게 한다. */
+    .chart-frame {
+      padding: 16px;
+      border-radius: 18px;
+      background: linear-gradient(160deg, #fbf9f4, #eef0f6);
+      border: 1px solid #ded7c4;
+      box-shadow: 0 1px 0 rgba(255, 255, 255, .7) inset, 0 24px 48px rgba(20, 15, 50, .14);
+    }
+    .chart-frame img {
+      display: block;
+      width: 100%;
+      border-radius: 8px;
+      box-shadow: 0 0 0 1px rgba(20, 20, 45, .1), 0 10px 24px rgba(20, 15, 50, .18);
+    }
+    .chart-guide-figure { margin: 34px 0 6px; }
+    .chart-guide-figure figcaption { margin-top: 22px; }
+    .chart-guide-figure ol {
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      display: grid;
+      gap: 12px;
+      counter-reset: chart-point;
+    }
+    .chart-guide-figure ol li {
+      position: relative;
+      padding-left: 34px;
+      color: #4a5164;
+      font-size: 14px;
+      line-height: 1.7;
+      word-break: keep-all;
+    }
+    .chart-guide-figure ol li::before {
+      counter-increment: chart-point;
+      content: counter(chart-point);
+      position: absolute;
+      left: 0;
+      top: 0;
+      width: 24px;
+      height: 24px;
+      border-radius: 50%;
+      background: #e7faf4;
+      color: #168b6a;
+      font-size: 12px;
+      font-weight: 900;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .cloud-guide-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 20px; }
+    .cloud-card {
+      border: 1px solid #e6e8ef;
+      border-radius: 16px;
+      background: #fff;
+      overflow: hidden;
+      box-shadow: 0 10px 30px rgba(25, 28, 58, .06);
+    }
+    .cloud-card .chart-frame { margin: 14px 14px 0; padding: 10px; border-radius: 12px; }
+    .cloud-card .chart-frame img { border-radius: 6px; }
+    .cloud-card:not(.wide) .chart-frame img { aspect-ratio: 1 / 1; object-fit: cover; }
+    .cloud-card-body { padding: 22px; }
+    .cloud-card h3 { margin: 0 0 10px; font-size: 16px; }
+    .cloud-card p { margin: 0; color: #7d879a; font-size: 13px; line-height: 1.8; word-break: keep-all; }
+    .cloud-card p + p { margin-top: 8px; }
+    .cloud-card.wide { grid-column: 1 / -1; }
+    .cloud-card.wide .chart-frame img { max-width: 700px; margin: 0 auto; }
+    /* 스토캐스틱+MACD 캡처는 세로로 긴 원본 비율이라 정사각형으로 자르면
+       위·아래 지표 중 하나가 잘려 보이므로, 비율을 그대로 살려 작게 표시한다. */
+    .cloud-card.tall .chart-frame { display: flex; justify-content: center; }
+    .cloud-card.tall .chart-frame img { width: auto; max-width: 160px; max-height: 320px; aspect-ratio: auto; object-fit: contain; }
+  </style>
+  <script defer src="/ticker.js"></script>
+  <script defer src="/chart-guide.js?v=20261005.1"></script>
+</head>
+<body class="landing-body">
+  <header class="site-header landing-header">
+    <a class="brand" href="/" aria-label="에드가 해외선물아카데미 홈">
+      <span class="brand-mark" aria-hidden="true"><span class="chart-line"></span></span>
+      <span><strong>에드가 해외선물아카데미</strong><small>EDGAR OVERSEAS FUTURES ACADEMY</small></span>
+    </a>
+    <nav class="top-nav landing-nav" aria-label="주요 메뉴">
+      <a href="/">홈</a>
+      <a href="/live">라이브</a>
+      <a href="/live#marketCard">차트 보기</a>
+      <a href="/education">교육 영상</a>
+      <a href="/investment.html">투자방법</a>
+      <a class="active" href="/chart-guide.html">챠트설명</a>
+      <a href="/board.html">게시판</a>
+      <a class="nav-cta-blink" href="/subscribe.html">정회원신청</a>
+    </nav>
+    <div class="header-actions landing-header-actions">
+      <a class="operator-entry" href="/admin" title="관리자 로그인">운영자</a>
+      <button id="memberButton" class="member-button landing-member-button" type="button">로그인 · 회원가입</button>
+    </div>
+  </header>
+
+  <div class="risk-ticker landing-risk-ticker" role="note" aria-label="주요 공지">
+    <div class="ticker-track"></div>
+  </div>
+
+  <main>
+    <section class="landing-section" style="padding-top:70px; padding-bottom:40px;">
+      <div class="landing-container">
+        <div class="section-heading">
+          <div>
+            <span>CHART GUIDE</span>
+            <h2>화면 속 챠트, 이렇게 보세요</h2>
+          </div>
+          <p>실시간 방송 화면에 항상 함께 표시되는 챠트 구성 요소를 하나씩 설명합니다. 방송에서 진행자가 "5일선이 20일선을 골든크로스했다", "볼린저 밴드 상단에 닿았다" 같은 말을 할 때, 이 페이지를 보시면 무엇을 가리키는지 바로 이해하실 수 있습니다.</p>
+        </div>
+
+        <figure class="chart-guide-figure">
+          <div class="chart-frame"><img src="/images/chart-guide-sample.png" alt="에드가 해외선물아카데미 실시간 방송 챠트 화면 예시"></div>
+          <figcaption>
+            <div class="section-heading" style="margin-bottom:14px;">
+              <div><span>OUR CHART SETUP</span><h2>저희 챠트 기본구성</h2></div>
+            </div>
+            <ol>
+              <li>전일 고점·중심·저점을 표시합니다.</li>
+              <li>볼린저 밴드를 표시합니다.</li>
+              <li>보조지표는 MACD와 스토캐스틱 슬로우 지표, 거래량 지표를 표시합니다.</li>
+              <li>매도·매수 구름대를 표시합니다.</li>
+            </ol>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="landing-section service-section" style="padding-top:0;">
+      <div class="landing-container">
+        <div class="section-heading">
+          <div><span>PRICE CHART</span><h2>가격 챠트 기본 구성</h2></div>
+          <p>화면 위쪽 메인 챠트에 표시되는 기본 요소입니다.</p>
+        </div>
+        <div class="service-grid">
+          <article class="service-card featured"><span class="service-number">01</span><div class="service-icon live-icon">↗</div><h3>캔들(봉) 챠트</h3><p>일정 시간 동안의 시가·고가·저가·종가를 막대 하나로 표시합니다. 빨간 봉은 상승, 파란 봉은 하락을 의미합니다.</p></article>
+          <article class="service-card"><span class="service-number">02</span><div class="service-icon chat-icon">─</div><h3>이동평균선(5일선·20일선)</h3><p>최근 가격의 평균을 이은 선입니다. 5일선이 20일선 위로 올라오면 "골든크로스"(상승 전환 신호), 아래로 내려가면 "데드크로스"(하락 전환 신호)라고 부릅니다.</p></article>
+          <article class="service-card"><span class="service-number">03</span><div class="service-icon shield-icon">▭</div><h3>볼린저 밴드</h3><p>가격 위·아래로 그려지는 두 개의 밴드입니다. 가격이 상단에 가까우면 단기 과열, 하단에 가까우면 단기 침체로 참고합니다.</p></article>
+          <article class="service-card"><span class="service-number">04</span><div class="service-icon replay-icon">▬</div><h3>전일 고가·저가·중심가</h3><p>어제의 최고·최저·중심 가격을 기준선으로 표시해, 오늘 가격이 어제 대비 어디에 있는지 한눈에 비교합니다.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section" style="padding-top:0;">
+      <div class="landing-container">
+        <div class="section-heading">
+          <div><span>CLOUD BAND</span><h2>매수·매도 구름대</h2></div>
+          <p>추세를 색으로 구분해 보여주는 구름대입니다. 구름대가 형성·유지되는 동안은 해당 방향의 포지션을 유지하는 기준으로 참고합니다.</p>
+        </div>
+        <div class="cloud-guide-grid">
+          <article class="cloud-card">
+            <div class="chart-frame"><img src="/images/cloud-sell.png" alt="매도 구름대 챠트 예시"></div>
+            <div class="cloud-card-body">
+              <h3>매도 구름대</h3>
+              <p>포지션이 없을 때 이 구름대가 형성될 경우 매도 포지션을 유지합니다.</p>
+              <p>또한 이 구름대가 유지될 경우 매도 포지션을 계속 유지할 수 있습니다.</p>
+            </div>
+          </article>
+          <article class="cloud-card">
+            <div class="chart-frame"><img src="/images/cloud-buy.png" alt="매수 구름대 챠트 예시"></div>
+            <div class="cloud-card-body">
+              <h3>매수 구름대</h3>
+              <p>포지션이 없을 때 이 구름대가 형성될 경우 매수 포지션을 유지합니다.</p>
+              <p>또한 이 구름대가 유지될 경우 매수 포지션을 계속 유지할 수 있습니다.</p>
+            </div>
+          </article>
+          <article class="cloud-card">
+            <div class="chart-frame"><img src="/images/cloud-inflection.png" alt="변곡지점 챠트 예시"></div>
+            <div class="cloud-card-body">
+              <h3>변곡지점</h3>
+              <p>변곡점은 매도가 지속되면서 매수로 전환이 되는 시점을 시각적으로 잘 보여 줍니다. 매도 구름대가 확장되다가 점차 축소되면서 매수 전환이 이루어지는 지점입니다.</p>
+              <p>이때 매도 포지션을 정리하고 매수 포지션으로 스위칭이 가능한 구간입니다.</p>
+            </div>
+          </article>
+          <article class="cloud-card tall">
+            <div class="chart-frame"><img src="/images/chart-indicator-signal.png" alt="스토캐스틱과 MACD 골든크로스로 매수 타이밍을 확인하는 챠트 예시"></div>
+            <div class="cloud-card-body">
+              <h3>보조지표 신호</h3>
+              <p>스토캐스틱이 골든크로스를 내고 상승할 때 매수 관점입니다.</p>
+              <p>MACD가 골든크로스 될 타이밍이 매수 시점입니다.</p>
+              <p>매도는 반대 개념으로 생각하시면 됩니다.</p>
+            </div>
+          </article>
+          <article class="cloud-card wide">
+            <div class="chart-frame"><img src="/images/cloud-sideways.png" alt="횡보구간 챠트 예시"></div>
+            <div class="cloud-card-body">
+              <h3>횡보구간</h3>
+              <p>이렇게 매도·매수 구름대가 좁게 형성될 경우 횡보구간이라는 것을 알려줍니다. 이때 포지션이 없는 경우는 관망 구간입니다.</p>
+              <p>볼린저 밴드가 좁아지는 구간과 겹치는 경우가 많습니다.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section journey-section">
+      <div class="landing-container">
+        <div class="section-heading centered"><span>BOTTOM INDICATORS</span><h2>하단 보조 지표</h2><p>메인 챠트 아래에 함께 표시되어 타이밍을 보조하는 지표입니다.</p></div>
+        <ol class="journey-grid">
+          <li><b>1</b><div><span>거래량</span><h3>얼마나 많이 거래되었나</h3><p>막대의 높이가 그 구간의 거래량입니다. 가격이 크게 움직일 때 거래량도 함께 늘었는지를 신뢰도 판단에 참고합니다.</p></div></li>
+          <li><b>2</b><div><span>MACD</span><h3>추세의 방향과 힘</h3><p>두 이동평균선의 차이를 그래프로 나타낸 지표로, 선이 기준선을 위로 넘으면 상승 추세, 아래로 내려가면 하락 추세로 참고합니다.</p></div></li>
+          <li><b>3</b><div><span>스토캐스틱</span><h3>과열·침체 타이밍</h3><p>0~100 사이 값으로 움직이며, 80 이상이면 과열, 20 이하면 침체 구간으로 보고 진입·청산 타이밍 판단을 보조합니다.</p></div></li>
+        </ol>
+      </div>
+    </section>
+
+    <section class="landing-section" style="padding-top:0;">
+      <div class="landing-container">
+        <div class="section-heading">
+          <div><span>REAL EXAMPLE</span><h2>실전 예시로 한 번에 보기</h2></div>
+          <p>하나의 챠트 안에서 매수 구름대·변곡점·매도 구름대·횡보구간이 어떻게 이어지는지 실제 흐름으로 확인해보세요.</p>
+        </div>
+        <figure class="chart-guide-figure">
+          <div class="chart-frame"><img src="/images/chart-real-example.png" alt="매수 구름대부터 매도 구름대, 횡보구간까지 이어지는 실전 챠트 예시"></div>
+          <figcaption>
+            <ol>
+              <li>초반 매수 구름대 구간에서 상승하다가 최고 25304를 찍은 뒤 변곡점을 지나며 매도 구름대로 전환됩니다.</li>
+              <li>매도 구름대가 넓게 유지되며 긴 하락 추세가 이어집니다.</li>
+              <li>전일 고가·저가·중심가로 만들어진 박스권에서 잠시 횡보구간을 거칩니다.</li>
+              <li>다시 매도 구름대가 나타나며 최저 24265까지 하락한 뒤, 변곡점을 지나 매수 구름대로 전환되며 반등합니다.</li>
+              <li>하단 거래량은 추세가 바뀌는 구간마다 급증하고, MACD와 스토캐스틱도 각 국면의 전환을 함께 보여줍니다.</li>
+            </ol>
+          </figcaption>
+        </figure>
+      </div>
+    </section>
+
+    <section class="landing-section" style="padding-top:0;">
+      <div class="landing-container">
+        <div class="broadcast-notice" style="display:flex; margin:0;">
+          <b>고지</b>
+          <span>이 페이지의 설명은 챠트를 읽는 방법에 대한 교육 목적이며, 특정 매매를 권유하거나 수익을 보장하지 않습니다. 투자 판단과 그에 따른 손익의 책임은 투자자 본인에게 있습니다.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-cta-section">
+      <div class="landing-container landing-cta-card">
+        <div><span>SEE IT LIVE</span><h2>실시간 챠트에서 바로 확인해보세요</h2><p>설명만 읽는 것보다, 방송 화면에서 챠트가 실제로 움직이는 모습을 보는 게 가장 빠릅니다.</p></div>
+        <div><a class="landing-button light" href="/live#marketCard">실시간 챠트 보기</a><button class="landing-button outline-light" type="button" data-open-register>무료 회원가입</button></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="landing-footer">
+    <div class="landing-container footer-grid">
+      <div><a class="brand" href="/"><span class="brand-mark"><span class="chart-line"></span></span><span><strong>에드가 해외선물아카데미</strong><small>EDGAR OVERSEAS FUTURES ACADEMY</small></span></a><p>실시간 챠트 방송과 회원 커뮤니티를 하나로 연결합니다.</p></div>
+      <div class="footer-links"><strong>서비스</strong><a href="/live">라이브 방송</a><a href="/education">교육 영상</a><a href="/investment.html">투자방법</a><a href="/chart-guide.html">챠트설명</a><a href="/board.html">게시판</a></div>
+      <div class="footer-links"><strong>회원 안내</strong><button type="button" data-open-login>로그인</button><button type="button" data-open-register>회원가입</button></div>
+      <div class="footer-links operator-footer-links"><strong>운영자 바로가기</strong><a href="/studio">방송 진행 페이지</a><a href="/admin">관리자 로그인 페이지</a><a href="/live">회원 방송 시청 페이지</a></div>
+      <div class="footer-links"><strong>고객센터</strong><a href="/#faq">FAQ</a><a href="mailto:freecompr@naver.com">freecompr@naver.com</a><span>프로그램개발·API개발·커스터마이징 문의<br>010-8447-9973</span></div>
+      <div class="footer-contact"><strong>문의</strong><a href="tel:01084479973">010-8447-9973</a><span>주식회사 에드가씨에스티</span><span>사업자번호 634-81-02760 · 대표이사 김기철</span><span>경기도 부천시 상동457</span></div>
+    </div>
+    <div class="landing-container footer-bottom"><span>© 2026 에드가 해외선물아카데미 · 주식회사 에드가씨에스티</span><span>투자 판단과 손익의 책임은 투자자 본인에게 있습니다.</span></div>
+  </footer>
+
+  <div id="authModal" class="modal-backdrop hidden" aria-hidden="true">
+    <section class="auth-modal landing-auth-modal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <button id="authCloseButton" class="modal-close" type="button" aria-label="닫기">×</button>
+
+      <div id="authForms">
+        <div class="eyebrow">EDGAR ACADEMY MEMBER</div>
+        <h2 id="authTitle">회원 로그인</h2>
+        <p class="auth-description">로그인하고 실시간 방송과 회원 채팅을 이용하세요.</p>
+        <div class="auth-tabs">
+          <button class="active" type="button" data-auth-tab="login">로그인</button>
+          <button type="button" data-auth-tab="register">회원가입</button>
+        </div>
+        <form id="loginForm" class="auth-form">
+          <label><span>아이디</span><input id="loginUsername" required autocomplete="username" placeholder="아이디"></label>
+          <label><span>비밀번호</span><input id="loginPassword" type="password" required autocomplete="current-password" placeholder="비밀번호"></label>
+          <a class="auth-help-link" href="/forgot-password.html">비밀번호를 잊으셨나요?</a>
+          <button class="primary-button" type="submit">로그인하고 방송 보기</button>
+        </form>
+        <form id="registerForm" class="auth-form hidden">
+          <label><span>아이디</span><input id="registerUsername" required minlength="4" maxlength="20" autocomplete="username" placeholder="영문 소문자·숫자 4~20자"></label>
+          <label><span>닉네임</span><input id="registerDisplayName" required minlength="2" maxlength="20" autocomplete="nickname" placeholder="채팅에 표시할 이름"></label>
+          <label><span>이메일</span><input id="registerEmail" type="email" required autocomplete="email" placeholder="인증·비밀번호 찾기에 사용"></label>
+          <label><span>연락처</span><input id="registerPhoneNumber" type="tel" required autocomplete="tel" placeholder="010-1234-5678"></label>
+          <label><span>추천인 아이디 (선택)</span><input id="registerReferrerCode" maxlength="20" autocomplete="off" placeholder="추천해주신 회원의 아이디"></label>
+          <label><span>비밀번호</span><input id="registerPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="영문·숫자 포함 8자 이상"></label>
+          <label class="consent-check"><input id="registerTerms" type="checkbox" required><span><a href="/terms.html" target="_blank" rel="noopener">이용약관</a>에 동의합니다.</span></label>
+          <label class="consent-check"><input id="registerPrivacy" type="checkbox" required><span><a href="/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a>에 동의합니다.</span></label>
+          <button class="primary-button" type="submit">가입하고 라이브 입장</button>
+        </form>
+        <div id="authError" class="form-error hidden" role="alert"></div>
+      </div>
+
+      <div id="accountPanel" class="account-panel hidden">
+        <div id="accountAvatar" class="account-avatar">EA</div>
+        <h2 id="accountName">회원</h2>
+        <p id="accountUsername">@member</p>
+        <div id="accountTier" class="account-tier">무료 회원 · 라이브 시청</div>
+        <button id="resendVerificationButton" class="secondary-button hidden" type="button">인증 이메일 다시 보내기</button>
+        <a class="admin-link" href="/mypage.html">마이페이지</a>
+        <a class="admin-link" href="/live">회원 방송 시청 페이지</a>
+        <a id="studioLink" class="admin-link hidden" href="/studio">방송 진행자 라이브 콘솔</a>
+        <a id="adminLink" class="admin-link hidden" href="/admin">관리자 페이지</a>
+        <button id="changePasswordButton" class="secondary-button" type="button">비밀번호 변경</button>
+        <button id="logoutButton" class="secondary-button" type="button">로그아웃</button>
+        <button id="withdrawButton" class="text-danger-button" type="button">회원 탈퇴</button>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

@@ -1,0 +1,24 @@
+[Unit]
+Description=StockCaster Platform and MediaMTX
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=stockcaster
+Group=stockcaster
+WorkingDirectory=/opt/stockcaster
+ExecStart=/opt/stockcaster/StockCasterPlatform
+EnvironmentFile=-/etc/stockcaster/stockcaster.env
+Restart=always
+RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=full
+ReadWritePaths=/opt/stockcaster/App_Data /opt/stockcaster/MediaServer/recordings
+
+[Install]
+WantedBy=multi-user.target

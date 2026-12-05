@@ -39,6 +39,38 @@ $env:Email__RequireVerification = "true"
 
 회원 시청 화면은 `http://127.0.0.1:5075/live`, 운영 화면은 `http://127.0.0.1:5075/studio`입니다. 종료할 때는 `Stop StockCaster Platform.cmd`를 실행합니다.
 
+## Ubuntu 배포
+
+Ubuntu VPS에서는 Linux용 MediaMTX를 설치한 뒤 self-contained 번들을 만들어 실행합니다. 서버는 반드시 `x86_64/amd64` 아키텍처를 사용하세요.
+
+```bash
+sudo apt update
+sudo apt install -y curl ca-certificates nginx
+
+# 저장소의 StockCasterPlatform 디렉터리에서 실행
+bash setup-media-server.sh
+bash publish-linux.sh
+```
+
+`artifacts/stockcaster-linux-x64` 폴더를 서버의 `/opt/stockcaster`에 복사한 뒤 서비스 계정과 환경 파일을 준비합니다.
+
+```bash
+sudo useradd --system --home /opt/stockcaster --shell /usr/sbin/nologin stockcaster
+sudo mkdir -p /opt/stockcaster/App_Data/recordings /etc/stockcaster
+sudo cp deploy/stockcaster.env.example /etc/stockcaster/stockcaster.env
+sudo chmod 600 /etc/stockcaster/stockcaster.env
+sudo chown -R stockcaster:stockcaster /opt/stockcaster
+sudo cp deploy/stockcaster.service /etc/systemd/system/stockcaster.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now stockcaster
+```
+
+`/etc/stockcaster/stockcaster.env`에서 관리자 초기 비밀번호와 실제 도메인을 설정하세요. 웹사이트는 Nginx가 `/opt/stockcaster`의 ASP.NET 서버(`127.0.0.1:5075`)로 전달하도록 `deploy/nginx-stockcaster.conf`를 참고해 연결합니다. 외부 송출과 WebRTC 시청을 위해 VPS 방화벽에서는 TCP `1935`, `8889`와 UDP `8189`도 허용해야 합니다. HLS는 ASP.NET 서버가 MediaMTX의 내부 `8888` 포트를 중계하므로 외부에 직접 공개하지 않아도 됩니다.
+
+UFW를 사용하는 경우 최소한 `80/tcp`, `443/tcp`, `1935/tcp`, `8889/tcp`, `8189/udp`를 허용하세요. `5075`, `8888`, `9996`, `9997`은 외부에 공개하지 않습니다.
+
+Ubuntu에서 서버를 실행하는 경우 `StockCaster Live` 송출 프로그램은 기존처럼 방송 진행자의 Windows PC에서 실행하며, RTMP 서버 주소만 VPS의 공인 도메인 또는 IP로 변경합니다.
+
 ## 통합 랜딩과 화면 구성
 
 - `/`는 서비스 소개, 실시간 방송 상태, 일정, 회원등급, 회원가입·로그인을 제공하는 통합 랜딩 화면입니다.

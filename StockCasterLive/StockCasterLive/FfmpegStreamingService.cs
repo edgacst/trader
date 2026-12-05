@@ -41,16 +41,21 @@ public sealed class FfmpegStreamingService
     private readonly Queue<string> _recentErrors = new();
     private readonly Queue<string> _relayErrors = new();
     private Process? _process;
+    private Process? _ownedMainProcess;
     private Process? _lowLatencyProcess;
     private Process? _recordingProcess;
+    private Process? _ownedRecordingProcess;
     private readonly Queue<string> _recordingErrors = new();
     private SystemAudioCapture? _systemAudioCapture;
     private AudioMixer? _audioMixer;
     // 방송 중 오버레이 변경을 지원하기 위해 항상 생성된다 — 메인 화면과 오버레이를
     // 미리 합성해 ffmpeg에 raw 프레임 하나로 넘긴다.
     private VideoCompositor? _videoCompositor;
+    private VideoCompositor? _recordingVideoCompositor;
     private bool _stopping;
     private bool _starting;
+    private CancellationTokenSource? _startupCancellation;
+    private TaskCompletionSource? _startupCompletion;
     private bool? _nvencAvailable;
     private readonly Dictionary<int, bool> _desktopDuplicationAvailability = new();
     private string _secretToRedact = string.Empty;
@@ -116,11 +121,107 @@ public sealed class FfmpegStreamingService
         }
     }
 
+    public bool IsStarting
+    {
+        get
+        {
+            lock (_sync)
+                return _starting;
+        }
+    }
+
     // 방송 중에 오버레이를 추가/삭제하거나 드래그로 옮기거나 크기를 바꿀 때
     // MainWindow가 호출한다. 실행 중인 합성기에 새 목록을 전달한다.
     public void UpdateOverlays(IReadOnlyList<OverlayRegion> overlays)
     {
-        _videoCompositor?.UpdateOverlays(overlays);
+        StreamingOptions? currentOptions;
+        lock (_sync)
+            currentOptions = _currentOptions;
+
+        if (currentOptions is not null)
+            UpdateScene(CopyWithScene(currentOptions, overlays: overlays));
+    }
+
+    public void UpdateScene(StreamingOptions options)
+    {
+        if (!IsStreaming)
+            return;
+
+        VideoCompositor? liveCompositor = _videoCompositor;
+        if (liveCompositor is null)
+            throw new InvalidOperationException("실시간 장면 전환을 사용할 수 없는 캡처 경로입니다. 방송을 종료한 뒤 다시 시작해 주세요.");
+
+        (CaptureRegion region, OverlayRegion? mainSource) = ResolveCaptureScene(options);
+        liveCompositor.UpdateScene(region, mainSource, options.OverlayRegions, options.PrivacyMasks);
+        _recordingVideoCompositor?.UpdateScene(region, mainSource, options.OverlayRegions, options.PrivacyMasks);
+
+        lock (_sync)
+        {
+            if (_process is { HasExited: false })
+                _currentOptions = options;
+        }
+    }
+
+    private static StreamingOptions CopyWithScene(
+        StreamingOptions source,
+        IReadOnlyList<OverlayRegion>? overlays = null,
+        IReadOnlyList<PrivacyMask>? masks = null) => new()
+    {
+        SourceWindow = source.SourceWindow,
+        ServerUrl = source.ServerUrl,
+        StreamKey = source.StreamKey,
+        OutputHeight = source.OutputHeight,
+        FrameRate = source.FrameRate,
+        AudioDevice = source.AudioDevice,
+        CaptureSystemAudio = source.CaptureSystemAudio,
+        PrivacyMasks = masks ?? source.PrivacyMasks,
+        OverlayRegions = overlays ?? source.OverlayRegions,
+        RecordingFolderPath = source.RecordingFolderPath
+    };
+
+    private static (CaptureRegion Region, OverlayRegion? MainWindowSource) ResolveCaptureScene(StreamingOptions options)
+    {
+        if (options.SourceWindow.Region is null && !WindowCaptureService.IsWindowAvailable(options.SourceWindow.Handle))
+            throw new InvalidOperationException("선택한 차트 창이 닫혔거나 최소화되어 있습니다.");
+
+        (int Width, int Height)? captureSize = options.SourceWindow.Handle != 0
+            ? OverlayWindowCapture.TryGetCaptureSize(options.SourceWindow.Handle)
+            : null;
+        CaptureRegion? captureBounds = captureSize is { } size
+            ? WindowCaptureService.GetWindowCaptureBounds(options.SourceWindow.Handle, size.Width, size.Height)
+            : null;
+        bool useWindowCapture = options.SourceWindow.Handle != 0 && captureBounds is not null &&
+            (options.SourceWindow.Region is null || options.SourceWindow.CaptureCrop is not null);
+
+        CaptureRegion? effectiveRegion = options.SourceWindow.Region ??
+            (useWindowCapture ? captureBounds : WindowCaptureService.GetWindowRegion(options.SourceWindow.Handle));
+        if (effectiveRegion is null)
+            throw new InvalidOperationException("선택한 차트 창의 화면 위치를 확인하지 못했습니다. 창을 다시 선택해 주세요.");
+        if (effectiveRegion.Width <= 0 || effectiveRegion.Height <= 0)
+            throw new InvalidOperationException("방송 영역의 너비와 높이는 0보다 커야 합니다. 영역을 다시 선택해 주세요.");
+        if (!useWindowCapture && !WindowCaptureService.IsRegionAvailable(effectiveRegion))
+            throw new InvalidOperationException("선택한 방송 영역이 현재 모니터 화면을 벗어났습니다. 창을 모니터 안쪽으로 옮기거나 방송 영역을 다시 지정해 주세요.");
+
+        if (options.SourceWindow.CaptureCrop is WindowCaptureCrop crop &&
+            (crop.X < 0 || crop.Y < 0 || crop.Width <= 0 || crop.Height <= 0 ||
+             crop.X + crop.Width > 1.000001 || crop.Y + crop.Height > 1.000001))
+            throw new InvalidOperationException("저장된 창 자르기 영역이 올바르지 않습니다. 방송 영역을 다시 지정해 주세요.");
+
+        OverlayRegion? mainWindowSource = useWindowCapture
+            ? new OverlayRegion(
+                options.SourceWindow.Handle,
+                string.IsNullOrWhiteSpace(options.SourceWindow.CaptureWindowTitle)
+                    ? options.SourceWindow.Title
+                    : options.SourceWindow.CaptureWindowTitle,
+                options.SourceWindow.CaptureCrop?.X ?? 0,
+                options.SourceWindow.CaptureCrop?.Y ?? 0,
+                options.SourceWindow.CaptureCrop?.Width ?? 1,
+                options.SourceWindow.CaptureCrop?.Height ?? 1,
+                0, 0, 1, 1,
+                options.SourceWindow.ProcessName)
+            : null;
+
+        return (effectiveRegion, mainWindowSource);
     }
 
     // 지금 방송이 VideoCompositor 송출 경로로 동작 중인지 확인한다.
@@ -217,11 +318,53 @@ public sealed class FfmpegStreamingService
 
     public async Task StartAsync(StreamingOptions options)
     {
+        var startupCancellation = new CancellationTokenSource();
+        var startupCompletion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         lock (_sync)
         {
-            if (_process is { HasExited: false })
+            if (_process is { HasExited: false } || _starting || _ownedMainProcess is not null)
+            {
+                startupCancellation.Dispose();
                 throw new InvalidOperationException("이미 방송을 송출하고 있습니다.");
+            }
+            _starting = true;
+            _stopping = false;
+            _startupCancellation = startupCancellation;
+            _startupCompletion = startupCompletion;
         }
+
+        try
+        {
+            await StartCoreAsync(options, startupCancellation.Token);
+        }
+        catch
+        {
+            lock (_sync)
+            {
+                if (_ownedMainProcess is null)
+                    _starting = false;
+            }
+            throw;
+        }
+        finally
+        {
+            lock (_sync)
+            {
+                if (ReferenceEquals(_startupCancellation, startupCancellation))
+                {
+                    _startupCancellation = null;
+                    _startupCompletion = null;
+                }
+                if (_ownedMainProcess is null)
+                    _starting = false;
+            }
+            startupCompletion.TrySetResult();
+            startupCancellation.Dispose();
+        }
+    }
+
+    private async Task StartCoreAsync(StreamingOptions options, CancellationToken cancellationToken)
+    {
 
         if (!File.Exists(ResolveFfmpegPath()) && ResolveFfmpegPath() == "ffmpeg.exe")
         {
@@ -240,39 +383,9 @@ public sealed class FfmpegStreamingService
             ? (options.FrameRate == 60 ? 14000 : 11000)
             : (options.FrameRate == 60 ? 7500 : 5000);
         bool useHardwareEncoder = await IsNvencAvailableAsync();
+        cancellationToken.ThrowIfCancellationRequested();
 
-        // When a selected window has a WGC source/crop, use that same window frame for
-        // both preview and the broadcast compositor. A desktop BitBlt here would show
-        // whichever window happens to cover the chart, even though preview follows the
-        // selected HWND.
-        (int Width, int Height)? captureSize = options.SourceWindow.Handle != 0
-            ? OverlayWindowCapture.TryGetCaptureSize(options.SourceWindow.Handle)
-            : null;
-        CaptureRegion? captureBounds = captureSize is { } size
-            ? WindowCaptureService.GetWindowCaptureBounds(options.SourceWindow.Handle, size.Width, size.Height)
-            : null;
-        bool useWindowCapture = options.SourceWindow.Handle != 0 && captureBounds is not null &&
-            (options.SourceWindow.Region is null || options.SourceWindow.CaptureCrop is not null);
-
-        CaptureRegion? effectiveRegion = options.SourceWindow.Region ??
-            (useWindowCapture ? captureBounds : WindowCaptureService.GetWindowRegion(options.SourceWindow.Handle));
-        if (effectiveRegion is null)
-            throw new InvalidOperationException("선택한 차트 창의 화면 위치를 확인하지 못했습니다. 창을 다시 선택해 주세요.");
-        if (!useWindowCapture && !WindowCaptureService.IsRegionAvailable(effectiveRegion))
-            throw new InvalidOperationException("선택한 방송 영역이 현재 모니터 화면을 벗어났습니다. 차트 창을 모니터 안쪽으로 옮기거나 방송 영역을 다시 지정해 주세요.");
-
-        OverlayRegion? mainWindowSource = useWindowCapture
-            ? new OverlayRegion(
-                options.SourceWindow.Handle,
-                string.IsNullOrWhiteSpace(options.SourceWindow.CaptureWindowTitle)
-                    ? options.SourceWindow.Title
-                    : options.SourceWindow.CaptureWindowTitle,
-                options.SourceWindow.CaptureCrop?.X ?? 0,
-                options.SourceWindow.CaptureCrop?.Y ?? 0,
-                options.SourceWindow.CaptureCrop?.Width ?? 1,
-                options.SourceWindow.CaptureCrop?.Height ?? 1,
-                0, 0, 1, 1)
-            : null;
+        (CaptureRegion effectiveRegion, OverlayRegion? mainWindowSource) = ResolveCaptureScene(options);
 
         // GPU 데스크톱 복제(ddagrab) 캡처는 항상 GPU→CPU(hwdownload)→GPU(NVENC 업로드) 왕복을
         // 거치는데, 이 하드웨어 조합에서는 그 왕복이 실시간보다 3~5배 느려서(speed=0.2~0.6x)
@@ -286,8 +399,6 @@ public sealed class FfmpegStreamingService
         _currentOptions = options;
         _secretToRedact = ExtractQueryValue(options.StreamKey, "pass") ?? options.StreamKey;
         _recentErrors.Clear();
-        _stopping = false;
-        _starting = true;
         ResetLogFile();
         AppendLog("INFO", $"captureRegion={effectiveRegion.X},{effectiveRegion.Y} {effectiveRegion.Width}x{effectiveRegion.Height}, " +
             $"desktopDuplication={useDesktopDuplication}, hwEncoder={useHardwareEncoder}, masks={options.PrivacyMasks.Count}, " +
@@ -316,7 +427,9 @@ public sealed class FfmpegStreamingService
             VideoCompositor? compositor = null;
             try
             {
-                compositor = new VideoCompositor(effectiveRegion, options.OverlayRegions, options.FrameRate, mainWindowSource);
+                compositor = new VideoCompositor(
+                    effectiveRegion, options.OverlayRegions, options.FrameRate, mainWindowSource,
+                    options.PrivacyMasks, outputWidth, options.OutputHeight);
                 compositor.CompositorWarning += warning => AppendLog("INFO", $"[화면합성] {warning}");
                 compositor.Start();
                 _videoCompositor = compositor;
@@ -482,7 +595,7 @@ public sealed class FfmpegStreamingService
             if (singleAudioInputIndex >= 0)
                 Add(startInfo, "-map", $"{singleAudioInputIndex}:a:0");
         }
-        else if (validMasks.Count > 0)
+        else if (!useVideoCompositor && validMasks.Count > 0)
         {
             string videoFilter = BuildVideoFilterComplex("[0:v]", validMasks, outputWidth, options.OutputHeight);
             Add(startInfo, "-filter_complex", videoFilter, "-map", "[video_out]");
@@ -526,18 +639,8 @@ public sealed class FfmpegStreamingService
         else
             Add(startInfo, "-an");
 
-        // 녹화는 ffmpeg의 tee 먹서로 방송 인코딩과 "같은 프로세스 안"에서 같이 내보내지
-        //않는다. h264_nvenc + tee 조합에서 로컬 파일 슬레이브(mkv/mp4/ts 어떤 포맷이든)를
-        // 추가하면 방송 서버 연결 자체가 "Error number -10053(연결 중단)"으로 끊기는 걸
-        // 실제 테스트로 재현/확인했다(use_fifo, onfail=ignore 등 tee 옵션을 다 써봐도
-        // 동일) — tee가 인코더 출력을 두 슬레이브에 나눠 쓰는 과정 자체가 이 PC의
-        // NVENC/네트워크 조합에서 방송 타이밍을 깨는 것으로 보인다. 그래서 방송용 ffmpeg는
-        // 녹화 유무와 상관없이 항상 지금까지 안정적으로 검증된 단일 "-f flv" 출력만 쓰고
-        // (아래), 녹화는 완전히 별개의 두 번째 ffmpeg 프로세스가 "방금 이 PC가 방송
-        // 서버에 올린 바로 그 스트림"을 다시 읽어 들여(RTMP pull, 재인코딩 없이
-        // -c copy) 로컬 .ts 파일로 저장하는 방식으로 뗀다(StartRecordingRelay). 이렇게
-        // 완전히 분리하면 녹화 쪽에 어떤 문제가 생겨도(네트워크 재연결, 디스크 문제 등)
-        // 방송 프로세스 자체는 구조적으로 전혀 영향을 받지 않는다.
+        // 녹화는 메인 ffmpeg의 tee 출력으로 보내지 않는다. 별도 ffmpeg와 독립 화면
+        // 합성기를 사용해, 녹화 인코딩이나 파일 저장 문제가 방송 연결에 영향을 주지 않게 한다.
         Add(startInfo, "-f", "flv", "-flvflags", "no_duration_filesize", outputUrl);
 
         string? recordingFilePath = null;
@@ -560,15 +663,37 @@ public sealed class FfmpegStreamingService
         var process = new Process
         {
             StartInfo = startInfo,
-            EnableRaisingEvents = true
+            EnableRaisingEvents = false
         };
         process.ErrorDataReceived += Process_ErrorDataReceived;
         process.Exited += Process_Exited;
+        lock (_sync)
+            _ownedMainProcess = process;
 
         try
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (!process.Start())
                 throw new InvalidOperationException("FFmpeg 방송 프로세스를 시작하지 못했습니다.");
+
+            lock (_sync)
+                _process = process;
+
+            // Keep FFmpeg above normal priority so encoding can keep pace, but avoid
+            // RealTime priority, which can starve Windows input, audio, and UI threads.
+            try
+            {
+                process.PriorityClass = ProcessPriorityClass.AboveNormal;
+                AppendLog("INFO", $"ffmpeg 프로세스 우선순위를 AboveNormal로 설정했습니다. 논리 코어 수={Environment.ProcessorCount}");
+            }
+            catch (Exception ex)
+            {
+                AppendLog("INFO", $"ffmpeg 프로세스 우선순위를 조정하지 못해 기본값으로 진행합니다: {ex.Message}");
+            }
+
+            // Enable exit notifications only after the process is registered. This
+            // prevents an early exit callback from racing with the ownership setup.
+            process.EnableRaisingEvents = true;
 
             // PC 소리(WASAPI 루프백)를 추가로 섞기 시작하면서 오디오 리샘플링/믹싱이
             // 실제로 매 프레임 동작하게 됐는데(이전엔 타임스탬프 버그로 사실상 멈춰
@@ -608,14 +733,12 @@ public sealed class FfmpegStreamingService
                 }
             }
 
-            lock (_sync)
-                _process = process;
-
             process.BeginErrorReadLine();
             process.BeginOutputReadLine();
 
-            await Task.Delay(1400);
-            if (process.HasExited)
+            await Task.Delay(1400, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!IsMainProcessActive(process))
             {
                 string detail = RecentErrorSummary();
                 CleanupProcess(process);
@@ -624,22 +747,57 @@ public sealed class FfmpegStreamingService
                     : detail);
             }
 
+            bool recordingStarted = false;
             if (recordingFilePath is not null)
-                await StartIndependentRecordingAsync(options, recordingFilePath);
+            {
+                recordingStarted = await StartIndependentRecordingAsync(options, recordingFilePath);
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!recordingStarted)
+                {
+                    recordingFilePath = null;
+                    CurrentRecordingFilePath = null;
+                }
+            }
 
             bool lowLatencyReady = await TryStartLowLatencyRelayAsync(options);
+            cancellationToken.ThrowIfCancellationRequested();
 
+            bool stillActive;
             lock (_sync)
-                _starting = false;
+            {
+                stillActive = ReferenceEquals(_ownedMainProcess, process) &&
+                              ReferenceEquals(_process, process) && !process.HasExited;
+                if (stillActive)
+                    _starting = false;
+            }
+            if (!stillActive)
+            {
+                CleanupProcess(process);
+                string detail = RecentErrorSummary();
+                throw new InvalidOperationException(string.IsNullOrWhiteSpace(detail)
+                    ? "방송 초기화 중 서버 연결이 종료되었습니다. 서버 주소와 스트림 키를 확인해 주세요."
+                    : detail);
+            }
+
             string captureLabel = useDesktopDuplication ? "GPU 캡처" : "호환 캡처";
             string encoderLabel = useHardwareEncoder ? "GPU 인코딩" : "CPU 인코딩";
             string latencyLabel = lowLatencyReady ? "WebRTC 실시간" : "HLS 안정 모드";
-            string recordingLabel = recordingFilePath is not null ? " · 녹화 중" : string.Empty;
+            string recordingLabel = recordingStarted ? " · 녹화 중" : string.Empty;
             StatusReceived?.Invoke($"최대 {options.OutputHeight}p · {options.FrameRate}fps · {videoBitrate / 1000.0:0.#}Mbps · {captureLabel}/{encoderLabel} · {latencyLabel}{recordingLabel}");
         }
-        catch (Exception ex) when (ex is not InvalidOperationException)
+        catch (OperationCanceledException)
         {
-            CleanupProcess(process);
+            await AbortStartupProcessesAsync(process);
+            throw;
+        }
+        catch (InvalidOperationException)
+        {
+            await AbortStartupProcessesAsync(process);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            await AbortStartupProcessesAsync(process);
             throw new InvalidOperationException("FFmpeg를 실행할 수 없습니다. ffmpeg.exe 파일을 확인해 주세요.", ex);
         }
     }
@@ -750,6 +908,20 @@ public sealed class FfmpegStreamingService
 
     public async Task StopAsync()
     {
+        Task? startupTask;
+        lock (_sync)
+        {
+            _stopping = true;
+            _startupCancellation?.Cancel();
+            startupTask = _startupCompletion?.Task;
+        }
+
+        if (startupTask is not null)
+        {
+            try { await startupTask; }
+            catch { /* Startup reports its own error; shutdown continues. */ }
+        }
+
         Process? process;
         Process? lowLatencyProcess;
         Process? recordingProcess;
@@ -758,7 +930,6 @@ public sealed class FfmpegStreamingService
             process = _process;
             lowLatencyProcess = _lowLatencyProcess;
             recordingProcess = _recordingProcess;
-            _stopping = true;
         }
 
         if (process is null && lowLatencyProcess is null && recordingProcess is null)
@@ -774,9 +945,9 @@ public sealed class FfmpegStreamingService
             await StopProcessAsync(process, CleanupProcess);
     }
 
-    // 방송 중일 때만 녹화를 시작할 수 있다 — 녹화는 "방금 이 PC가 방송 서버에 올린
-    // 바로 그 스트림"을 되읽는 방식(RTMP pull)이라, 서버에 스트림이 이미 올라가
-    // 있어야 한다. 체크박스 하나로 방송 시작과 동시에 녹화를 켜고 끄던 예전 방식은
+    // 방송 중일 때만 녹화를 시작할 수 있다 — 녹화는 방송 서버 스트림을 다시 읽는
+    // 방식이 아니라, 방송과 같은 장면 합성기를 별도 인코더에 연결한다. 체크박스 하나로
+    // 방송 시작과 동시에 녹화를 켜고 끄던 예전 방식은
     // "녹화 체크를 풀어도 실제로는 멈추지 않는다"는 문제가 있었다 — 그 체크박스는
     // StartAsync가 시작될 때 딱 한 번만 읽혔을 뿐, 방송 도중 값이 바뀌는 걸 지켜보는
     // 코드가 전혀 없었기 때문이다. 이 메서드는 그 대신 방송 도중 언제든 호출해
@@ -790,15 +961,19 @@ public sealed class FfmpegStreamingService
             throw new InvalidOperationException("녹화 폴더를 먼저 선택해 주세요.");
 
         bool alreadyRecording;
+        bool recordingStartupInProgress;
         StreamingOptions? currentOptions;
         lock (_sync)
         {
             alreadyRecording = _recordingProcess is not null;
+            recordingStartupInProgress = _ownedRecordingProcess is not null && _recordingProcess is null;
             currentOptions = _currentOptions;
         }
 
         if (alreadyRecording)
             return CurrentRecordingFilePath;
+        if (recordingStartupInProgress)
+            throw new InvalidOperationException("녹화가 이미 시작 중입니다.");
 
         if (currentOptions is null)
             throw new InvalidOperationException("방송 설정을 확인하지 못해 녹화를 시작할 수 없습니다.");
@@ -819,7 +994,15 @@ public sealed class FfmpegStreamingService
         if (!started)
             return null;
 
-        CurrentRecordingFilePath = recordingFilePath;
+        lock (_sync)
+        {
+            if (_recordingProcess is null ||
+                !ReferenceEquals(_recordingProcess, _ownedRecordingProcess) ||
+                _recordingProcess.HasExited)
+                return null;
+
+            _currentRecordingFilePath = recordingFilePath;
+        }
         return recordingFilePath;
     }
 
@@ -885,13 +1068,45 @@ public sealed class FfmpegStreamingService
         }
         catch
         {
-            if (!process.HasExited)
-                process.Kill(entireProcessTree: true);
+            try
+            {
+                if (!process.HasExited)
+                {
+                    process.Kill(entireProcessTree: true);
+                    await process.WaitForExitAsync();
+                }
+            }
+            catch
+            {
+                // The process may have exited or been disposed by its Exited callback.
+            }
         }
         finally
         {
             cleanup(process);
         }
+    }
+
+    private async Task AbortStartupProcessesAsync(Process mainProcess)
+    {
+        Process? lowLatencyProcess;
+        Process? recordingProcess;
+        lock (_sync)
+        {
+            _stopping = true;
+            lowLatencyProcess = _lowLatencyProcess;
+            recordingProcess = _recordingProcess;
+        }
+
+        if (lowLatencyProcess is not null)
+            await StopProcessAsync(lowLatencyProcess, CleanupLowLatencyProcess);
+        if (recordingProcess is not null)
+            await StopProcessAsync(recordingProcess, CleanupRecordingProcess);
+
+        if (IsMainProcessActive(mainProcess))
+            await StopProcessAsync(mainProcess, CleanupProcess);
+        else
+            CleanupProcess(mainProcess);
     }
 
     private async Task<bool> TryStartLowLatencyRelayAsync(StreamingOptions options)
@@ -1019,15 +1234,6 @@ public sealed class FfmpegStreamingService
     // 부하가 그만큼 늘어난다.
     private async Task<bool> StartIndependentRecordingAsync(StreamingOptions options, string recordingFilePath)
     {
-        CaptureRegion? effectiveRegion = options.SourceWindow.Region
-            ?? WindowCaptureService.GetWindowRegion(options.SourceWindow.Handle);
-        if (effectiveRegion is null)
-        {
-            AppendLog("INFO", "녹화를 시작하지 못했습니다: 선택한 차트 창의 화면 위치를 확인할 수 없습니다.");
-            StatusReceived?.Invoke("녹화를 시작하지 못해 녹화 없이 방송만 진행합니다.");
-            return false;
-        }
-
         int outputWidth = options.OutputHeight == 1080 ? 1920 : 1280;
         int videoBitrate = options.OutputHeight == 1080
             ? (options.FrameRate == 60 ? 14000 : 11000)
@@ -1046,16 +1252,39 @@ public sealed class FfmpegStreamingService
 
         Add(startInfo, "-hide_banner", "-loglevel", "warning");
 
-        Add(startInfo,
-            "-thread_queue_size", "1024",
-            "-f", "gdigrab",
-            "-framerate", options.FrameRate.ToString(CultureInfo.InvariantCulture),
-            "-draw_mouse", "1",
-            "-use_wallclock_as_timestamps", "1",
-            "-offset_x", effectiveRegion.X.ToString(CultureInfo.InvariantCulture),
-            "-offset_y", effectiveRegion.Y.ToString(CultureInfo.InvariantCulture),
-            "-video_size", $"{effectiveRegion.Width}x{effectiveRegion.Height}",
-            "-i", "desktop");
+        VideoCompositor? recordingCompositor = null;
+        try
+        {
+            (CaptureRegion region, OverlayRegion? mainSource) = ResolveCaptureScene(options);
+            recordingCompositor = new VideoCompositor(
+                region, options.OverlayRegions, options.FrameRate, mainSource,
+                options.PrivacyMasks, outputWidth, options.OutputHeight);
+            recordingCompositor.CompositorWarning += warning => AppendLog("INFO", $"[녹화 화면합성] {warning}");
+            recordingCompositor.Start();
+            lock (_sync)
+                _recordingVideoCompositor = recordingCompositor;
+
+            Add(startInfo,
+                "-thread_queue_size", "1024",
+                "-f", "rawvideo",
+                "-pix_fmt", recordingCompositor.FfmpegPixelFormat,
+                "-video_size", $"{recordingCompositor.Width}x{recordingCompositor.Height}",
+                "-framerate", options.FrameRate.ToString(CultureInfo.InvariantCulture),
+                "-use_wallclock_as_timestamps", "1",
+                "-i", recordingCompositor.PipePath);
+        }
+        catch (Exception ex)
+        {
+            recordingCompositor?.Dispose();
+            lock (_sync)
+            {
+                if (ReferenceEquals(_recordingVideoCompositor, recordingCompositor))
+                    _recordingVideoCompositor = null;
+            }
+            AppendLog("INFO", $"녹화용 화면 합성기를 시작하지 못했습니다: {ex.Message}");
+            StatusReceived?.Invoke("녹화를 시작하지 못해 녹화 없이 방송만 진행합니다.");
+            return false;
+        }
 
         int micInputIndex = -1;
         int secondaryInputIndex = -1;
@@ -1149,18 +1378,7 @@ public sealed class FfmpegStreamingService
 
         int singleAudioInputIndex = micInputIndex >= 0 ? micInputIndex : secondaryInputIndex;
 
-        IReadOnlyList<PrivacyMask> validMasks = options.PrivacyMasks.Where(IsValidPrivacyMask).ToList();
-        if (validMasks.Count > 0)
-        {
-            string videoFilter = BuildVideoFilterComplex("[0:v]", validMasks, outputWidth, options.OutputHeight);
-            Add(startInfo, "-filter_complex", videoFilter, "-map", "[video_out]");
-            if (singleAudioInputIndex >= 0)
-                Add(startInfo, "-map", $"{singleAudioInputIndex}:a:0");
-        }
-        else
-        {
-            Add(startInfo, "-vf", BuildScaleFilter(outputWidth, options.OutputHeight));
-        }
+        Add(startInfo, "-vf", BuildScaleFilter(outputWidth, options.OutputHeight));
 
         // 방송용 인코더(h264_nvenc)와는 별도로 CPU 인코더(libx264)를 쓴다 — GPU 인코딩
         // 세션을 하나 더 띄워 방송 쪽 NVENC 자원과 경합할 가능성을 아예 없애기
@@ -1191,9 +1409,11 @@ public sealed class FfmpegStreamingService
 
         _recordingErrors.Clear();
 
-        var process = new Process { StartInfo = startInfo, EnableRaisingEvents = true };
+        var process = new Process { StartInfo = startInfo, EnableRaisingEvents = false };
         process.ErrorDataReceived += RecordingProcess_ErrorDataReceived;
         process.Exited += RecordingProcess_Exited;
+        lock (_sync)
+            _ownedRecordingProcess = process;
 
         try
         {
@@ -1207,11 +1427,12 @@ public sealed class FfmpegStreamingService
 
             lock (_sync)
                 _recordingProcess = process;
+            process.EnableRaisingEvents = true;
             process.BeginErrorReadLine();
             process.BeginOutputReadLine();
 
             await Task.Delay(1200);
-            if (process.HasExited)
+            if (!IsRecordingProcessActive(process))
             {
                 AppendLog("INFO", $"녹화용 독립 캡처 ffmpeg가 바로 종료되었습니다. 요약: {RecentRecordingErrorSummary()}");
                 StatusReceived?.Invoke("녹화를 시작하지 못해 녹화 없이 방송만 진행합니다.");
@@ -1372,14 +1593,21 @@ public sealed class FfmpegStreamingService
     {
         AudioMixer? recordingAudioMixer;
         SystemAudioCapture? recordingSystemAudioCapture;
+        VideoCompositor? recordingVideoCompositor;
         lock (_sync)
         {
+            if (!ReferenceEquals(_ownedRecordingProcess, process))
+                return;
+
+            _ownedRecordingProcess = null;
             if (ReferenceEquals(_recordingProcess, process))
                 _recordingProcess = null;
             recordingAudioMixer = _recordingAudioMixer;
             _recordingAudioMixer = null;
             recordingSystemAudioCapture = _recordingSystemAudioCapture;
             _recordingSystemAudioCapture = null;
+            recordingVideoCompositor = _recordingVideoCompositor;
+            _recordingVideoCompositor = null;
         }
 
         process.ErrorDataReceived -= RecordingProcess_ErrorDataReceived;
@@ -1387,6 +1615,14 @@ public sealed class FfmpegStreamingService
         process.Dispose();
         recordingAudioMixer?.Dispose();
         recordingSystemAudioCapture?.Dispose();
+        recordingVideoCompositor?.Dispose();
+    }
+
+    private bool IsRecordingProcessActive(Process process)
+    {
+        lock (_sync)
+            return ReferenceEquals(_ownedRecordingProcess, process) &&
+                   ReferenceEquals(_recordingProcess, process) && !process.HasExited;
     }
 
     private void Process_ErrorDataReceived(object sender, DataReceivedEventArgs e)
@@ -1409,7 +1645,7 @@ public sealed class FfmpegStreamingService
             StatusReceived?.Invoke($"프레임 {frame.Groups[1].Value} · {frame.Groups[2].Value}fps · {frame.Groups[3].Value}");
     }
 
-    private void Process_Exited(object? sender, EventArgs e)
+    private async void Process_Exited(object? sender, EventArgs e)
     {
         if (sender is not Process process)
             return;
@@ -1418,15 +1654,43 @@ public sealed class FfmpegStreamingService
         lock (_sync)
             expected = _stopping || _starting;
 
+        int exitCode = -1;
         if (!expected)
         {
-            string error = RecentErrorSummary();
-            AppendLog("INFO", $"메인 FFmpeg 프로세스가 예기치 않게 종료됨 (exit code {process.ExitCode}). 요약: {error}");
-            CleanupProcess(process);
+            try { exitCode = process.ExitCode; }
+            catch { /* Process may already have been disposed by explicit shutdown. */ }
+        }
+        string error = expected ? string.Empty : RecentErrorSummary();
+        CleanupProcess(process);
+        if (!expected)
+        {
+            AppendLog("INFO", $"메인 FFmpeg 프로세스가 예기치 않게 종료됨 (exit code {exitCode}). 요약: {error}");
+            try
+            {
+                // A recording process is independent of the stream process. Stop it here
+                // so an unexpected stream exit cannot leave a hidden recording running.
+                bool hasRecording;
+                lock (_sync)
+                    hasRecording = _recordingProcess is not null;
+                if (hasRecording)
+                    await StopRecordingInternalAsync();
+            }
+            catch (Exception ex)
+            {
+                AppendLog("ERROR", $"방송 종료 후 녹화를 정리하지 못했습니다: {ex.Message}");
+            }
+
             StreamEnded?.Invoke(string.IsNullOrWhiteSpace(error)
                 ? "방송 서버와의 연결이 종료되었습니다."
                 : error);
         }
+    }
+
+    private bool IsMainProcessActive(Process process)
+    {
+        lock (_sync)
+            return ReferenceEquals(_ownedMainProcess, process) &&
+                   ReferenceEquals(_process, process) && !process.HasExited;
     }
 
     private void LowLatencyProcess_ErrorDataReceived(object sender, DataReceivedEventArgs e)
@@ -1491,14 +1755,17 @@ public sealed class FfmpegStreamingService
         VideoCompositor? videoCompositor;
         lock (_sync)
         {
+            // Exited callbacks and StopProcessAsync can both reach cleanup. Only the
+            // process that still owns these resources may detach them; a late callback
+            // from an older session must never tear down a newer broadcast.
+            if (!ReferenceEquals(_ownedMainProcess, process))
+                return;
+
+            _ownedMainProcess = null;
             if (ReferenceEquals(_process, process))
-            {
                 _process = null;
-                // CurrentRecordingFilePath는 여기서 비우지 않는다 — StopAsync가 이
-                // 메서드 이후에 mp4 변환을 마치고 그 결과 경로를 넣어 두면, 다음
-                // 방송을 시작할 때(StartAsync)에야 새 값으로 다시 채워진다.
-                _currentOptions = null;
-            }
+            // CurrentRecordingFilePath is intentionally kept for the stop-complete UI.
+            _currentOptions = null;
             _starting = false;
             systemAudioCapture = _systemAudioCapture;
             _systemAudioCapture = null;

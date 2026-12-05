@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Diagnostics;
 using WinRT;
 using Windows.Storage.Streams;
 using Windows.Graphics;
@@ -36,6 +37,8 @@ internal sealed class OverlayWindowCapture : IDisposable
     private int _reportedFirstFrame;
     private int _poolWidth;
     private int _poolHeight;
+    private readonly long _minimumFrameIntervalTicks;
+    private long _lastCopiedFrameTicks;
 
     public event Action<string>? Warning;
 
@@ -74,12 +77,13 @@ internal sealed class OverlayWindowCapture : IDisposable
         }
     }
 
-    public OverlayWindowCapture(nint windowHandle)
+    public OverlayWindowCapture(nint windowHandle, int maxFrameRate = 30)
     {
         if (!IsSupported)
             throw new PlatformNotSupportedException("이 PC에서는 Windows 창 캡처 기능을 사용할 수 없습니다.");
 
         _item = CreateCaptureItem(windowHandle);
+        _minimumFrameIntervalTicks = Stopwatch.Frequency / Math.Clamp(maxFrameRate, 1, 120);
         _poolWidth = Math.Max(1, _item.Size.Width);
         _poolHeight = Math.Max(1, _item.Size.Height);
         _framePool = Direct3D11CaptureFramePool.CreateFreeThreaded(
@@ -120,6 +124,15 @@ internal sealed class OverlayWindowCapture : IDisposable
             SizeInt32 contentSize = frame.ContentSize;
             if (contentSize.Width <= 0 || contentSize.Height <= 0)
                 return;
+
+            // Graphics Capture can deliver every display refresh (often 60–144 fps),
+            // while the compositor only consumes 30/60 fps. Drop excess frames before
+            // the GPU-to-CPU SoftwareBitmap copy and its large managed allocation.
+            long now = Stopwatch.GetTimestamp();
+            long lastCopied = Volatile.Read(ref _lastCopiedFrameTicks);
+            if (lastCopied != 0 && now - lastCopied < _minimumFrameIntervalTicks)
+                return;
+            Volatile.Write(ref _lastCopiedFrameTicks, now);
 
             if (contentSize.Width != _poolWidth || contentSize.Height != _poolHeight)
             {

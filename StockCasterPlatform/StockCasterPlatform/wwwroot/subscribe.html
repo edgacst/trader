@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11142d">
+  <meta name="description" content="에드가 해외선물아카데미 정회원(라이트·블루·다이아몬드·프리미엄) 구독 신청 안내입니다.">
+  <title>정회원신청 | 에드가 해외선물아카데미</title>
+  <link rel="stylesheet" href="/styles.css?v=20261005.1" onerror="setTimeout(() => { this.href = '/styles.css?v=20261005.1&amp;retry=' + Date.now(); }, 1200)">
+  <link rel="stylesheet" href="/landing.css?v=20261005.1">
+  <style>
+    .plan-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 20px; margin-top: 30px; }
+    .plan-card {
+      display: flex; flex-direction: column;
+      padding: 30px 24px; border-radius: 20px;
+      background: #fff; border: 1px solid rgba(20, 20, 40, .08);
+      box-shadow: 0 18px 40px rgba(20, 15, 50, .08);
+    }
+    .plan-card.featured { background: linear-gradient(150deg, #1c1f45, #2c1f5c); color: #fff; border-color: transparent; box-shadow: 0 24px 55px rgba(90, 70, 221, .3); }
+    .plan-name { font-size: 13px; font-weight: 900; letter-spacing: .5px; color: var(--landing-purple); }
+    .plan-card.featured .plan-name { color: #b9aeff; }
+    .plan-price { margin: 10px 0 4px; font-size: 26px; font-weight: 800; letter-spacing: -.5px; }
+    .plan-price small { font-size: 12px; font-weight: 600; opacity: .6; margin-left: 4px; }
+    .plan-vat-note { display: block; margin-bottom: 14px; color: #9aa2b5; font-size: 11px; font-weight: 700; }
+    .plan-card.featured .plan-vat-note { color: #9c97cf; }
+    .plan-benefits { list-style: none; margin: 18px 0 24px; padding: 0; flex: 1; }
+    .plan-benefits li { position: relative; padding-left: 20px; margin-bottom: 10px; font-size: 13px; line-height: 1.6; color: #4c5265; }
+    .plan-card.featured .plan-benefits li { color: #d8d6ef; }
+    .plan-benefits li::before { content: "✓"; position: absolute; left: 0; top: 0; color: var(--landing-mint, #34d399); font-weight: 900; }
+    .plan-apply-button {
+      display: block; width: 100%; padding: 13px; border: 0; border-radius: 12px;
+      background: linear-gradient(120deg, var(--landing-purple), #8b6ae8);
+      color: #fff; font-weight: 800; font-size: 14px; cursor: pointer;
+      box-shadow: 0 12px 26px rgba(109, 92, 245, .3);
+    }
+    .plan-apply-button:hover { filter: brightness(1.05); }
+    .plan-note { margin-top: 16px; text-align: center; color: #7c8698; font-size: 12px; line-height: 1.8; }
+    .discount-badge {
+      display: inline-block; margin-left: 6px; padding: 2px 8px;
+      border-radius: 999px; background: #efeafe; color: #6c5ce7;
+      font-size: 12px; font-weight: 700;
+    }
+
+    /* 계좌이체 안내 모달 — 공용 .modal-backdrop/.auth-modal 스타일을 재사용한다. */
+    .deposit-modal { width: min(420px, 100%); }
+    .deposit-modal .eyebrow { color: var(--landing-purple); font-size: 10px; font-weight: 900; letter-spacing: 1.3px; }
+    .deposit-modal p.deposit-desc { color: #5b6274; font-size: 13.5px; line-height: 1.7; margin: 10px 0 20px; }
+    .deposit-info { background: #f6f5ff; border: 1px solid #e6e2ff; border-radius: 14px; padding: 18px 20px; margin-bottom: 22px; }
+    .deposit-info dl { margin: 0; display: grid; grid-template-columns: 74px 1fr; row-gap: 10px; }
+    .deposit-info dt { color: #7c8698; font-size: 12.5px; }
+    .deposit-info dd { margin: 0; font-weight: 700; font-size: 13.5px; color: #23263f; }
+    .deposit-info dd.amount { color: var(--landing-purple-deep, #5a46dd); font-size: 16px; }
+    .deposit-info dd.vat-included-note { color: #9aa2b5; font-size: 11px; font-weight: 600; margin-top: -4px; }
+    .deposit-submit-button {
+      width: 100%; padding: 14px; border: 0; border-radius: 12px;
+      background: linear-gradient(120deg, var(--landing-purple), #8b6ae8);
+      color: #fff; font-weight: 800; font-size: 14.5px; cursor: pointer;
+    }
+    .deposit-submit-button:disabled { opacity: .6; cursor: default; }
+    .deposit-success { text-align: center; padding: 10px 0; }
+    .deposit-success .check-mark { width: 54px; height: 54px; margin: 0 auto 16px; border-radius: 50%; background: #eafbf2; color: #1fa971; display: grid; place-items: center; font-size: 26px; }
+    .deposit-pending-hint { margin-top: 16px; padding: 12px 16px; border-radius: 12px; background: #fff7e8; color: #a06a00; font-size: 12.5px; line-height: 1.7; }
+    @media (max-width: 900px) {
+      .plan-grid { grid-template-columns: 1fr 1fr; }
+    }
+    @media (max-width: 560px) {
+      .plan-grid { grid-template-columns: 1fr; }
+      .deposit-info dl { grid-template-columns: 64px 1fr; }
+    }
+  </style>
+  <script defer src="/ticker.js"></script>
+  <script defer src="/subscribe.js?v=20261005.1"></script>
+</head>
+<body class="landing-body">
+  <header class="site-header landing-header">
+    <a class="brand" href="/" aria-label="에드가 해외선물아카데미 홈">
+      <span class="brand-mark" aria-hidden="true"><span class="chart-line"></span></span>
+      <span><strong>에드가 해외선물아카데미</strong><small>EDGAR OVERSEAS FUTURES ACADEMY</small></span>
+    </a>
+    <nav class="top-nav landing-nav" aria-label="주요 메뉴">
+      <a href="/">홈</a>
+      <a href="/live">라이브</a>
+      <a href="/live#marketCard">차트 보기</a>
+      <a href="/education">교육 영상</a>
+      <a href="/investment.html">투자방법</a>
+      <a href="/chart-guide.html">챠트설명</a>
+      <a href="/board.html">게시판</a>
+      <a class="active" href="/subscribe.html">정회원신청</a>
+    </nav>
+    <div class="header-actions landing-header-actions">
+      <a class="operator-entry" href="/admin" title="관리자 로그인">운영자</a>
+      <button id="memberButton" class="member-button landing-member-button" type="button">로그인 · 회원가입</button>
+    </div>
+  </header>
+
+  <div class="risk-ticker landing-risk-ticker" role="note" aria-label="주요 공지">
+    <div class="ticker-track"></div>
+  </div>
+
+  <main>
+    <section class="landing-section" style="padding-top:70px; padding-bottom:20px;">
+      <div class="landing-container">
+        <div class="section-heading">
+          <div>
+            <span>MEMBERSHIP</span>
+            <h2>정회원 신청</h2>
+          </div>
+          <p>정회원이 되면 실시간 라이브 방송·차트보기·교육영상을 기간 동안 제한 없이 이용할 수 있습니다. 원하는 플랜의 "신청하기"를 누른 뒤 안내된 계좌로 입금하고 "입금 신청하기"를 눌러주시면, 운영자가 입금 확인 후 정회원 등급을 부여해 드립니다.</p>
+        </div>
+
+        <div id="planGrid" class="plan-grid">
+          <article class="plan-card" data-plan="Light">
+            <span class="plan-name">라이트회원</span>
+            <div class="plan-price">550,000원<small>/ 1개월</small></div>
+            <span class="plan-vat-note">부가세 포함</span>
+            <ul class="plan-benefits">
+              <li>실시간 라이브방송 1개월</li>
+              <li>실시간 챠트교육</li>
+              <li>교육영상보기</li>
+              <li>챠트보기</li>
+            </ul>
+            <button class="plan-apply-button" type="button" data-open-deposit="Light">신청하기</button>
+          </article>
+
+          <article class="plan-card" data-plan="Blue">
+            <span class="plan-name">블루회원</span>
+            <div class="plan-price">1,350,000원<small>/ 3개월</small></div>
+            <span class="plan-vat-note">부가세 포함 <span class="discount-badge">라이트 대비 18% 할인</span></span>
+            <ul class="plan-benefits">
+              <li>실시간 라이브방송 3개월</li>
+              <li>실시간 챠트교육</li>
+              <li>교육영상보기</li>
+              <li>챠트보기</li>
+            </ul>
+            <button class="plan-apply-button" type="button" data-open-deposit="Blue">신청하기</button>
+          </article>
+
+          <article class="plan-card" data-plan="Diamond">
+            <span class="plan-name">다이아몬드회원</span>
+            <div class="plan-price">2,310,000원<small>/ 6개월</small></div>
+            <span class="plan-vat-note">부가세 포함 <span class="discount-badge">라이트 대비 30% 할인</span></span>
+            <ul class="plan-benefits">
+              <li>실시간 라이브 6개월</li>
+              <li>실시간 챠트교육</li>
+              <li>교육영상보기</li>
+              <li>챠트보기</li>
+            </ul>
+            <button class="plan-apply-button" type="button" data-open-deposit="Diamond">신청하기</button>
+          </article>
+
+          <article class="plan-card featured" data-plan="Premium">
+            <span class="plan-name">프리미엄회원</span>
+            <div class="plan-price">5,500,000원<small>/ 1년</small></div>
+            <span class="plan-vat-note">부가세 포함</span>
+            <ul class="plan-benefits">
+              <li>실시간 라이브 1년</li>
+              <li>파트너회원 자격(추천시 10% 누적지급)</li>
+              <li>개별 PC 챠트설정</li>
+              <li>1:1 대면 챠트교육</li>
+              <li>90% 이상 승률 비법 책자 증정(예정)</li>
+              <li>희망시 사무실 상주</li>
+            </ul>
+            <button class="plan-apply-button" type="button" data-open-deposit="Premium">신청하기</button>
+          </article>
+        </div>
+
+        <p class="plan-note">신청 후 입금 확인까지는 몇분이 걸릴수 있습니다. 빠른 처리를 원하시면 입금자명과 아이디를 적어 문자로 고객센터(010-8447-9973)로 알려주세요.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="landing-footer">
+    <div class="landing-container footer-grid">
+      <div><a class="brand" href="/"><span class="brand-mark"><span class="chart-line"></span></span><span><strong>에드가 해외선물아카데미</strong><small>EDGAR OVERSEAS FUTURES ACADEMY</small></span></a><p>실시간 챠트 방송과 회원 커뮤니티를 하나로 연결합니다.</p></div>
+      <div class="footer-links"><strong>서비스</strong><a href="/live">라이브 방송</a><a href="/education">교육 영상</a><a href="/investment.html">투자방법</a><a href="/board.html">게시판</a></div>
+      <div class="footer-links"><strong>회원 안내</strong><button type="button" data-open-login>로그인</button><button type="button" data-open-register>회원가입</button></div>
+      <div class="footer-links operator-footer-links"><strong>운영자 바로가기</strong><a href="/studio">방송 진행 페이지</a><a href="/admin">관리자 로그인 페이지</a><a href="/live">회원 방송 시청 페이지</a></div>
+      <div class="footer-links"><strong>고객센터</strong><a href="/#faq">FAQ</a><a href="mailto:freecompr@naver.com">freecompr@naver.com</a><span>프로그램개발·API개발·커스터마이징 문의<br>010-8447-9973</span></div>
+      <div class="footer-contact"><strong>문의</strong><a href="tel:01084479973">010-8447-9973</a><span>주식회사 에드가씨에스티</span><span>사업자번호 634-81-02760 · 대표이사 김기철</span><span>경기도 부천시 상동457</span></div>
+    </div>
+    <div class="landing-container footer-bottom"><span>© 2026 에드가 해외선물아카데미 · 주식회사 에드가씨에스티</span><span>투자 판단과 손익의 책임은 투자자 본인에게 있습니다.</span><span class="footer-legal-links"><a href="/privacy.html">개인정보처리방침</a><a href="/terms.html">이용약관</a><a href="/refund.html">환불정책</a></span></div>
+  </footer>
+
+  <div id="depositModal" class="modal-backdrop hidden" aria-hidden="true">
+    <section class="auth-modal deposit-modal" role="dialog" aria-modal="true" aria-labelledby="depositTitle">
+      <button id="depositCloseButton" class="modal-close" type="button" aria-label="닫기">×</button>
+      <div id="depositBody">
+        <div class="eyebrow">BANK TRANSFER</div>
+        <h2 id="depositTitle">계좌이체로 구독</h2>
+        <p id="depositDesc" class="deposit-desc"></p>
+        <div class="deposit-info">
+          <dl>
+            <dt>은행</dt><dd>농협은행</dd>
+            <dt>계좌번호</dt><dd>317-0025-6758-41</dd>
+            <dt>예금주</dt><dd>주식회사에드가씨에스티</dd>
+            <dt>입금액</dt><dd id="depositAmount" class="amount"></dd>
+            <dt></dt><dd class="vat-included-note">부가세 포함 금액입니다</dd>
+          </dl>
+        </div>
+        <div id="depositError" class="form-error hidden" role="alert"></div>
+        <p class="deposit-pending-hint">신청 전 <a href="/refund.html" target="_blank" rel="noopener">환불정책</a>을 꼭 확인해 주세요.</p>
+        <button id="depositSubmitButton" class="deposit-submit-button" type="button">입금 신청하기</button>
+      </div>
+      <div id="depositSuccess" class="deposit-success hidden">
+        <div class="check-mark">✓</div>
+        <h2>신청이 접수되었습니다</h2>
+        <p class="deposit-desc">입금 확인 후 정회원 등급이 적용됩니다. 확인까지 다소 시간이 걸릴 수 있어요.</p>
+      </div>
+    </section>
+  </div>
+
+  <div id="authModal" class="modal-backdrop hidden" aria-hidden="true">
+    <section class="auth-modal landing-auth-modal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <button id="authCloseButton" class="modal-close" type="button" aria-label="닫기">×</button>
+
+      <div id="authForms">
+        <div class="eyebrow">EDGAR ACADEMY MEMBER</div>
+        <h2 id="authTitle">회원 로그인</h2>
+        <p class="auth-description">로그인하고 정회원을 신청하세요.</p>
+        <div class="auth-tabs">
+          <button class="active" type="button" data-auth-tab="login">로그인</button>
+          <button type="button" data-auth-tab="register">회원가입</button>
+        </div>
+        <form id="loginForm" class="auth-form">
+          <label><span>아이디</span><input id="loginUsername" required autocomplete="username" placeholder="아이디"></label>
+          <label><span>비밀번호</span><input id="loginPassword" type="password" required autocomplete="current-password" placeholder="비밀번호"></label>
+          <a class="auth-help-link" href="/forgot-password.html">비밀번호를 잊으셨나요?</a>
+          <button class="primary-button" type="submit">로그인하고 신청 계속하기</button>
+        </form>
+        <form id="registerForm" class="auth-form hidden">
+          <label><span>아이디</span><input id="registerUsername" required minlength="4" maxlength="20" autocomplete="username" placeholder="영문 소문자·숫자 4~20자"></label>
+          <label><span>닉네임</span><input id="registerDisplayName" required minlength="2" maxlength="20" autocomplete="nickname" placeholder="채팅에 표시할 이름"></label>
+          <label><span>이메일</span><input id="registerEmail" type="email" required autocomplete="email" placeholder="인증·비밀번호 찾기에 사용"></label>
+          <label><span>연락처</span><input id="registerPhoneNumber" type="tel" required autocomplete="tel" placeholder="010-1234-5678"></label>
+          <label><span>추천인 아이디 (선택)</span><input id="registerReferrerCode" maxlength="20" autocomplete="off" placeholder="추천해주신 회원의 아이디"></label>
+          <label><span>비밀번호</span><input id="registerPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="영문·숫자 포함 8자 이상"></label>
+          <label class="consent-check"><input id="registerTerms" type="checkbox" required><span><a href="/terms.html" target="_blank" rel="noopener">이용약관</a>에 동의합니다.</span></label>
+          <label class="consent-check"><input id="registerPrivacy" type="checkbox" required><span><a href="/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a>에 동의합니다.</span></label>
+          <button class="primary-button" type="submit">가입하고 신청 계속하기</button>
+        </form>
+        <div id="authError" class="form-error hidden" role="alert"></div>
+      </div>
+
+      <div id="accountPanel" class="account-panel hidden">
+        <div id="accountAvatar" class="account-avatar">EA</div>
+        <h2 id="accountName">회원</h2>
+        <p id="accountUsername">@member</p>
+        <div id="accountTier" class="account-tier">무료 회원 · 라이브 시청</div>
+        <button id="resendVerificationButton" class="secondary-button hidden" type="button">인증 이메일 다시 보내기</button>
+        <a class="admin-link" href="/mypage.html">마이페이지</a>
+        <a class="admin-link" href="/live">회원 방송 시청 페이지</a>
+        <a id="studioLink" class="admin-link hidden" href="/studio">방송 진행자 라이브 콘솔</a>
+        <a id="adminLink" class="admin-link hidden" href="/admin">관리자 페이지</a>
+        <button id="changePasswordButton" class="secondary-button" type="button">비밀번호 변경</button>
+        <button id="logoutButton" class="secondary-button" type="button">로그아웃</button>
+        <button id="withdrawButton" class="text-danger-button" type="button">회원 탈퇴</button>
+      </div>
+    </section>
+  </div>
+</body>
+</html>

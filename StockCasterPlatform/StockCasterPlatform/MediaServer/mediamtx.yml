@@ -26,6 +26,8 @@ authInternalUsers:
         path: live
       - action: read
         path: live-webrtc
+      - action: read
+        path: live-relay
       - action: playback
         path: live
   - user: any
@@ -34,6 +36,8 @@ authInternalUsers:
     permissions:
       - action: publish
         path: live-webrtc
+      - action: publish
+        path: live-relay
   - user: any
     pass:
     ips: [127.0.0.1, "::1"]
@@ -49,13 +53,29 @@ apiEncryption: false
 apiAllowOrigins: []
 
 # WebRTC is the primary low-latency viewer path. HLS remains as a fallback.
-rtsp: false
+# webrtcAddress는 nginx가 8889 포트에서 https(SSL)를 대신 처리한 뒤 내부적으로
+# 이 포트(18889, 암호화 없음)로 전달해주는 구조다 — 사이트 자체가 https라
+# 브라우저가 8889로 직접 암호화 없는 접속을 시도하면 거부하기 때문이다.
+# live-webrtc 경로는 실제로 영상이 발행되는 live 경로를 내부에서(loopback)
+# 그대로 이어받아(source) 재생 전용으로 내보낸다.
+#
+# WebRTC는 오디오로 Opus만 재생할 수 있는데, 방송 프로그램은 AAC로 오디오를
+# 보낸다. 그래서 live 방송이 시작되면 ffmpeg로 오디오만 Opus로 바꿔서
+# live-relay 경로에 다시 publish하고(아래 paths.live.runOnReady 참고),
+# live-webrtc는 원본 live가 아니라 이 live-relay를 받아서 내보낸다.
+# RTSP는 이 내부 중계 용도로만 쓰고 외부에는 열지 않는다(127.0.0.1 전용).
+rtsp: true
+rtspAddress: 127.0.0.1:8554
+rtspEncryption: "no"
 webrtc: true
-webrtcAddress: :8889
+webrtcAddress: :18889
 webrtcEncryption: false
 webrtcAllowOrigins: ["*"]
 webrtcLocalUDPAddress: :8189
-webrtcAdditionalHosts: []
+# 서버가 자기 네트워크 인터페이스에서 자동으로 알아낸 주소를 ICE 후보로 광고하면
+# 방송자 PC에서 그 주소로 UDP 연결을 못 붙여서 DTLS 핸드셰이크가 타임아웃난다.
+# 실제로 접속 가능한 공인 IP를 명시해줘야 한다.
+webrtcAdditionalHosts: [109.123.229.39]
 srt: false
 moq: false
 playback: true
@@ -84,7 +104,8 @@ hlsPartDuration: 200ms
 pathDefaults:
   source: publisher
   overridePublisher: true
-  record: true
+  # 다시보기 기능 제거: 방송을 더 이상 자동 녹화하지 않음 (저장 용량 절약)
+  record: false
   recordPath: ./recordings/%path/%Y-%m-%d_%H-%M-%S-%f
   recordFormat: fmp4
   recordPartDuration: 1s
@@ -94,5 +115,11 @@ pathDefaults:
 
 paths:
   live:
+    # 방송이 시작되면(경로가 ready 되면) 오디오만 Opus로 바꿔 live-relay로
+    # 다시 내보낸다. 방송이 끝나면 MediaMTX가 이 프로세스를 자동으로 종료한다.
+    runOnReady: ffmpeg -nostdin -loglevel warning -i rtmp://127.0.0.1:1935/live -c:v copy -c:a libopus -b:a 128k -ar 48000 -f rtsp rtsp://127.0.0.1:8554/live-relay
+    runOnReadyRestart: yes
+  live-relay:
   live-webrtc:
+    source: rtsp://127.0.0.1:8554/live-relay
     record: false

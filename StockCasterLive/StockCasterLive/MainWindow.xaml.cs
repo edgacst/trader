@@ -39,6 +39,8 @@ public partial class MainWindow : Window
     private Point? _maskDragStart;
     private Rectangle? _draftMaskRectangle;
     private bool _savedRegionUnavailable;
+    private SceneProfile? _activeScene;
+    private bool _changingScene;
 
     private static string DefaultRecordingFolder => System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "StockCaster 녹화");
@@ -84,11 +86,270 @@ public partial class MainWindow : Window
         ApplySavedSettings();
         RefreshWindows();
         RestoreSavedCaptureLayout();
+        InitializeSceneCollection();
         await RefreshAudioDevicesAsync();
         _previewTimer.Start();
         UpdateLevelMeterSources();
         _levelMeterTimer.Start();
         _ = CheckForUpdatesAsync();
+    }
+
+    private void InitializeSceneCollection()
+    {
+        _settings.Scenes ??= new List<SceneProfile>();
+        if (_settings.Scenes.Count == 0)
+        {
+            var firstScene = new SceneProfile { Name = "기본 장면" };
+            CaptureSceneState(firstScene);
+            _settings.Scenes.Add(firstScene);
+            _settings.ActiveSceneId = firstScene.Id;
+        }
+
+        SceneListBox.ItemsSource = _settings.Scenes;
+        _activeScene = _settings.Scenes.FirstOrDefault(scene => scene.Id == _settings.ActiveSceneId)
+            ?? _settings.Scenes[0];
+        _changingScene = true;
+        SceneListBox.SelectedItem = _activeScene;
+        _changingScene = false;
+
+        if (_settings.ActiveSceneId != _activeScene.Id ||
+            string.IsNullOrWhiteSpace(_activeScene.SourceTitle) && _activeScene.Region is null)
+        {
+            CaptureSceneState(_activeScene);
+            SaveSceneCollection();
+        }
+        else
+        {
+            ApplySceneState(_activeScene);
+        }
+    }
+
+    private void SceneListBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_changingScene || SceneListBox.SelectedItem is not SceneProfile nextScene ||
+            ReferenceEquals(nextScene, _activeScene))
+            return;
+
+        bool updateLiveOutput = _streamer.IsStreaming;
+        if (updateLiveOutput && !_streamer.IsUsingVideoCompositor)
+        {
+            MessageBox.Show(this,
+                "현재 캡처 경로에서는 방송 중 장면 전환을 적용할 수 없습니다. 방송을 종료한 뒤 다시 시작해 주세요.",
+                "장면 전환", MessageBoxButton.OK, MessageBoxImage.Information);
+            _changingScene = true;
+            SceneListBox.SelectedItem = _activeScene;
+            _changingScene = false;
+            return;
+        }
+
+        SceneProfile? previousScene = _activeScene;
+        if (previousScene is not null)
+            CaptureSceneState(previousScene);
+        _activeScene = nextScene;
+        ApplySceneState(nextScene);
+
+        try
+        {
+            if (updateLiveOutput)
+                _streamer.UpdateScene(BuildStreamingOptions());
+        }
+        catch (Exception ex)
+        {
+            _activeScene = previousScene;
+            if (previousScene is not null)
+            {
+                ApplySceneState(previousScene);
+                _changingScene = true;
+                SceneListBox.SelectedItem = previousScene;
+                _changingScene = false;
+            }
+            SetStatus("장면을 방송에 적용하지 못했습니다", ex.Message, false);
+            return;
+        }
+
+        _settings.ActiveSceneId = nextScene.Id;
+        SaveSceneCollection();
+        SetStatus($"장면 '{nextScene.Name}' 선택됨", "방송 화면과 소스 구성이 장면 설정으로 바뀌었습니다.", true);
+    }
+
+    private void AddSceneButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_activeScene is not null)
+            CaptureSceneState(_activeScene);
+
+        int number = 1;
+        var names = _settings.Scenes.Select(scene => scene.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        while (names.Contains($"장면 {number}"))
+            number++;
+
+        SceneProfile scene = CloneScene(_activeScene, $"장면 {number}");
+        _settings.Scenes.Add(scene);
+        SceneListBox.ItemsSource = null;
+        SceneListBox.ItemsSource = _settings.Scenes;
+        SceneListBox.SelectedItem = scene;
+        SaveSceneCollection();
+    }
+
+    private void RemoveSceneButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_settings.Scenes.Count <= 1 || SceneListBox.SelectedItem is not SceneProfile selected)
+        {
+            SetStatus("마지막 장면은 삭제할 수 없습니다", "컬렉션에는 하나 이상의 장면이 있어야 합니다.", false);
+            return;
+        }
+
+        int oldIndex = _settings.Scenes.IndexOf(selected);
+        _settings.Scenes.Remove(selected);
+        _activeScene = null;
+        SceneListBox.ItemsSource = null;
+        SceneListBox.ItemsSource = _settings.Scenes;
+        SceneListBox.SelectedItem = _settings.Scenes[Math.Clamp(oldIndex - 1, 0, _settings.Scenes.Count - 1)];
+        SaveSceneCollection();
+    }
+
+    private static SceneProfile CloneScene(SceneProfile? scene, string name) => new()
+    {
+        Name = name,
+        SourceProcessName = scene?.SourceProcessName ?? string.Empty,
+        SourceTitle = scene?.SourceTitle ?? string.Empty,
+        Region = scene?.Region,
+        Crop = scene?.Crop,
+        PrivacyMasks = scene?.PrivacyMasks?.ToList() ?? new List<PrivacyMask>(),
+        Overlays = scene?.Overlays?.Select(item => new SceneOverlayProfile
+        {
+            ProcessName = item.ProcessName,
+            WindowTitle = item.WindowTitle,
+            SourceCropX = item.SourceCropX,
+            SourceCropY = item.SourceCropY,
+            SourceCropWidth = item.SourceCropWidth,
+            SourceCropHeight = item.SourceCropHeight,
+            X = item.X,
+            Y = item.Y,
+            Width = item.Width,
+            Height = item.Height,
+            IsVisible = item.IsVisible
+        }).ToList() ?? new List<SceneOverlayProfile>()
+    };
+
+    private void CaptureSceneState(SceneProfile scene)
+    {
+        if (WindowCombo.SelectedItem is WindowInfo source)
+        {
+            scene.SourceProcessName = source.ProcessName;
+            scene.SourceTitle = source.Region is not null && !string.IsNullOrWhiteSpace(source.CaptureWindowTitle)
+                ? source.CaptureWindowTitle
+                : source.Title;
+            scene.Region = source.Region;
+            scene.Crop = source.CaptureCrop;
+        }
+
+        scene.PrivacyMasks = _privacyMasks.Where(IsValidPrivacyMask).ToList();
+        scene.Overlays = _overlayRegions.Select(overlay => new SceneOverlayProfile
+        {
+            ProcessName = overlay.SourceWindowProcessName,
+            WindowTitle = overlay.SourceWindowTitle,
+            SourceCropX = overlay.SourceCropX,
+            SourceCropY = overlay.SourceCropY,
+            SourceCropWidth = overlay.SourceCropWidth,
+            SourceCropHeight = overlay.SourceCropHeight,
+            X = overlay.X,
+            Y = overlay.Y,
+            Width = overlay.Width,
+            Height = overlay.Height,
+            IsVisible = overlay.IsVisible
+        }).ToList();
+    }
+
+    private void ApplySceneState(SceneProfile scene)
+    {
+        _changingScene = true;
+        try
+        {
+            List<WindowInfo> windows = WindowCaptureService.GetCapturableWindows();
+            WindowInfo? linkedWindow = windows.FirstOrDefault(window =>
+                (!string.IsNullOrWhiteSpace(scene.SourceProcessName) &&
+                 string.Equals(window.ProcessName, scene.SourceProcessName, StringComparison.OrdinalIgnoreCase)) &&
+                string.Equals(window.Title, scene.SourceTitle, StringComparison.Ordinal));
+
+            if (scene.Region is CaptureRegion region)
+            {
+                WindowCaptureCrop? crop = linkedWindow is null
+                    ? null
+                    : scene.Crop ?? TryCreateWindowCaptureCrop(linkedWindow.Handle, region);
+                _customRegionSource = new WindowInfo
+                {
+                    Handle = crop is null ? 0 : linkedWindow!.Handle,
+                    ProcessName = linkedWindow?.ProcessName ?? string.Empty,
+                    CaptureWindowTitle = linkedWindow?.Title ?? string.Empty,
+                    CaptureCrop = crop,
+                    Region = region,
+                    Title = "사용자 지정 영역",
+                    Width = region.Width,
+                    Height = region.Height
+                };
+            }
+            else
+            {
+                _customRegionSource = null;
+            }
+
+            WindowCombo.ItemsSource = _customRegionSource is null
+                ? windows
+                : new[] { _customRegionSource }.Concat(windows).ToList();
+
+            WindowInfo? selected = scene.Region is not null
+                ? _customRegionSource
+                : windows.FirstOrDefault(window =>
+                    string.Equals(window.ProcessName, scene.SourceProcessName, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(window.Title, scene.SourceTitle, StringComparison.Ordinal));
+            if (selected is null && string.IsNullOrWhiteSpace(scene.SourceTitle))
+                selected = windows.FirstOrDefault();
+            WindowCombo.SelectedItem = selected;
+
+            _privacyMasks.Clear();
+            _privacyMasks.AddRange(scene.PrivacyMasks?.Where(IsValidPrivacyMask) ?? Enumerable.Empty<PrivacyMask>());
+
+            _overlayRegions.Clear();
+            foreach (SceneOverlayProfile savedOverlay in scene.Overlays ?? new List<SceneOverlayProfile>())
+            {
+                WindowInfo? overlayWindow = windows.FirstOrDefault(window =>
+                    string.Equals(window.ProcessName, savedOverlay.ProcessName, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(window.Title, savedOverlay.WindowTitle, StringComparison.Ordinal));
+                if (overlayWindow is null)
+                    continue;
+
+                _overlayRegions.Add(new OverlayRegion(
+                    overlayWindow.Handle, overlayWindow.Title,
+                    savedOverlay.SourceCropX, savedOverlay.SourceCropY,
+                    savedOverlay.SourceCropWidth, savedOverlay.SourceCropHeight,
+                    savedOverlay.X, savedOverlay.Y, savedOverlay.Width, savedOverlay.Height,
+                    overlayWindow.ProcessName, savedOverlay.IsVisible));
+            }
+
+            _maskSourceKey = selected is null ? string.Empty : ComputeSourceKey(selected);
+            RenderPrivacyMasks();
+            RefreshOverlayListBox();
+            RenderOverlayAdorners();
+        }
+        finally
+        {
+            _changingScene = false;
+        }
+    }
+
+    private void SaveSceneCollection()
+    {
+        if (_activeScene is not null)
+            CaptureSceneState(_activeScene);
+        _settings.ActiveSceneId = _activeScene?.Id ?? string.Empty;
+        try
+        {
+            _settings.Save();
+        }
+        catch (Exception ex)
+        {
+            SetStatus("장면 컬렉션을 저장하지 못했습니다", ex.Message, false);
+        }
     }
 
     private async Task CheckForUpdatesAsync()
@@ -461,6 +722,7 @@ public partial class MainWindow : Window
         PreviewImage.Source = null;
         PreviewEmptyPanel.Visibility = WindowCombo.SelectedItem is null ? Visibility.Visible : Visibility.Collapsed;
         UpdatePreviewWindowCapture(WindowCombo.SelectedItem as WindowInfo);
+        RefreshOverlayListBox();
         if (WindowCombo.SelectedItem is WindowInfo window)
         {
             string sourceKey = ComputeSourceKey(window);
@@ -492,6 +754,9 @@ public partial class MainWindow : Window
                     ? $"{window.DisplayName}  ·  민감정보 모자이크 {_privacyMasks.Count}개 자동 복원됨"
                     : window.DisplayName,
                 true);
+
+            if (!_changingScene)
+                PersistCaptureLayout();
         }
     }
 
@@ -509,7 +774,9 @@ public partial class MainWindow : Window
 
         try
         {
-            _previewWindowCapture = new OverlayWindowCapture(requestedHandle);
+            // The preview is a UI aid, not the encoded source. 15 fps keeps its WGC
+            // readback from competing with the 30/60 fps broadcast capture.
+            _previewWindowCapture = new OverlayWindowCapture(requestedHandle, 15);
         }
         catch
         {
@@ -935,12 +1202,13 @@ public partial class MainWindow : Window
                 windowTitle,
                 cropX, cropY, cropWidth, cropHeight,
                 1 - defaultWidthFraction - margin, margin,
-                defaultWidthFraction, defaultHeightFraction);
+                defaultWidthFraction, defaultHeightFraction,
+                WindowCaptureService.GetWindowProcessName(sourceWindowHandle));
 
             _overlayRegions.Add(overlay);
             RefreshOverlayListBox();
             RenderOverlayAdorners();
-            PushOverlaysToStreamer();
+            PersistCaptureLayout();
             SetStatus($"오버레이 {_overlayRegions.Count}개 추가됨",
                 $"'{windowTitle}' 화면 일부가 미리보기 오른쪽 위에 추가됐습니다. 파란 상자를 끌어서 위치를, 모서리를 끌어서 크기를 바꿀 수 있습니다.",
                 true);
@@ -956,50 +1224,50 @@ public partial class MainWindow : Window
 
     private void RemoveOverlayButton_Click(object sender, RoutedEventArgs e)
     {
-        int index = OverlayListBox.SelectedIndex;
+        int index = OverlayListBox.SelectedIndex - 1;
         if (index < 0 || index >= _overlayRegions.Count)
         {
-            SetStatus("삭제할 오버레이를 목록에서 먼저 선택해 주세요", string.Empty, false);
+            SetStatus("삭제할 오버레이를 소스 목록에서 선택해 주세요", "기본 캡처 소스는 여기서 삭제할 수 없습니다.", false);
             return;
         }
 
         _overlayRegions.RemoveAt(index);
         RefreshOverlayListBox();
         RenderOverlayAdorners();
-        PushOverlaysToStreamer();
+        PersistCaptureLayout();
     }
 
-    // 오버레이를 추가/삭제하거나 드래그로 옮기거나 크기를 바꿀 때마다 호출한다.
-    // 방송 중이면 현재 목록을 실행 중인 합성기로 전달해 다음 프레임에 반영한다.
-    private void PushOverlaysToStreamer()
+    private void ToggleSourceVisibilityButton_Click(object sender, RoutedEventArgs e)
     {
-        if (!_streamer.IsStreaming)
+        int index = OverlayListBox.SelectedIndex - 1;
+        if (index < 0 || index >= _overlayRegions.Count)
+        {
+            SetStatus("표시를 전환할 오버레이를 소스 목록에서 선택해 주세요", string.Empty, false);
             return;
+        }
 
-        if (_streamer.IsUsingVideoCompositor)
-        {
-            _streamer.UpdateOverlays(_overlayRegions.ToList());
-        }
-        else if (_overlayRegions.Count > 0)
-        {
-            // 합성기 시작에 실패해 gdigrab 경로로 방송 중인 경우에는 화면 구성을
-            // 바꾸려면 방송을 다시 시작해야 한다.
-            SetStatus("화면 합성기를 사용할 수 없습니다",
-                "방송 화면 합성기를 시작하지 못해 오버레이를 시청자 화면에 적용할 수 없습니다. 방송을 종료한 뒤 다시 시작해 주세요.",
-                false);
-        }
+        OverlayRegion overlay = _overlayRegions[index];
+        _overlayRegions[index] = overlay with { IsVisible = !overlay.IsVisible };
+        RefreshOverlayListBox();
+        OverlayListBox.SelectedIndex = index + 1;
+        RenderOverlayAdorners();
+        PersistCaptureLayout();
     }
 
     private void RefreshOverlayListBox()
     {
-        OverlayListBox.ItemsSource = _overlayRegions
-            .Select((overlay, index) => new OverlayListItem(
-                overlay,
-                $"{index + 1}. {overlay.SourceWindowTitle}  ·  {Math.Round(overlay.Width * 100)}% 크기"))
-            .ToList();
+        var rows = new List<OverlayListItem>();
+        if (WindowCombo.SelectedItem is WindowInfo mainSource)
+            rows.Add(new OverlayListItem(null, true, $"🔒 {mainSource.DisplayName}"));
+
+        rows.AddRange(_overlayRegions.Select((overlay, index) => new OverlayListItem(
+            overlay,
+            false,
+            $"{(overlay.IsVisible ? "◉" : "○")} {index + 1}. {overlay.SourceWindowTitle}  ·  {Math.Round(overlay.Width * 100)}%")));
+        OverlayListBox.ItemsSource = rows;
     }
 
-    private sealed record OverlayListItem(OverlayRegion Region, string Summary);
+    private sealed record OverlayListItem(OverlayRegion? Region, bool IsMain, string Summary);
 
     // 민감정보 모자이크 캔버스(PrivacyMaskCanvas)와 같은 좌표 변환(GetPreviewImageBounds)을
     // 그대로 써서, 오버레이 상자도 미리보기 화면 위에 OBS처럼 직접 마우스로 끌어서
@@ -1042,6 +1310,7 @@ public partial class MainWindow : Window
             {
                 Width = width,
                 Height = height,
+                Opacity = overlay.IsVisible ? 1 : 0.38,
                 Background = new SolidColorBrush(Color.FromArgb(90, 47, 111, 237)),
                 BorderBrush = new SolidColorBrush(Color.FromRgb(47, 111, 237)),
                 BorderThickness = new Thickness(2),
@@ -1049,7 +1318,7 @@ public partial class MainWindow : Window
                 Tag = i,
                 Child = new TextBlock
                 {
-                    Text = overlay.SourceWindowTitle,
+                    Text = overlay.IsVisible ? overlay.SourceWindowTitle : $"숨김 · {overlay.SourceWindowTitle}",
                     Foreground = Brushes.White,
                     FontSize = 10,
                     FontWeight = FontWeights.SemiBold,
@@ -1067,6 +1336,7 @@ public partial class MainWindow : Window
             {
                 Width = 12,
                 Height = 12,
+                Opacity = overlay.IsVisible ? 1 : 0.38,
                 Background = new SolidColorBrush(Color.FromRgb(47, 111, 237)),
                 BorderBrush = Brushes.White,
                 BorderThickness = new Thickness(1),
@@ -1144,7 +1414,7 @@ public partial class MainWindow : Window
                     Y = Math.Clamp((top - imageBounds.Top) / imageBounds.Height, 0, 1)
                 };
                 RefreshOverlayListBox();
-                PushOverlaysToStreamer();
+                PersistCaptureLayout();
             }
         }
 
@@ -1210,7 +1480,7 @@ public partial class MainWindow : Window
                     Height = Math.Clamp(box.Height / imageBounds.Height, 0.01, 1)
                 };
                 RefreshOverlayListBox();
-                PushOverlaysToStreamer();
+                PersistCaptureLayout();
             }
         }
 
@@ -1248,6 +1518,9 @@ public partial class MainWindow : Window
         _settings.UseSecondaryAudio = UseSecondaryAudioCheck.IsChecked == true;
         _settings.RecordingFolderPath = RecordingFolderBox.Text.Trim();
         UpdateCaptureLayoutSettings();
+        if (_activeScene is not null)
+            CaptureSceneState(_activeScene);
+        _settings.ActiveSceneId = _activeScene?.Id ?? _settings.ActiveSceneId;
         _settings.Save();
     }
 
@@ -1278,7 +1551,12 @@ public partial class MainWindow : Window
         try
         {
             UpdateCaptureLayoutSettings();
+            if (_activeScene is not null)
+                CaptureSceneState(_activeScene);
+            _settings.ActiveSceneId = _activeScene?.Id ?? _settings.ActiveSceneId;
             _settings.Save();
+            if (_streamer.IsStreaming)
+                _streamer.UpdateScene(BuildStreamingOptions());
         }
         catch (Exception ex)
         {
@@ -1322,6 +1600,25 @@ public partial class MainWindow : Window
                mask.X + mask.Width <= 1.000001 && mask.Y + mask.Height <= 1.000001;
     }
 
+    private StreamingOptions BuildStreamingOptions()
+    {
+        if (WindowCombo.SelectedItem is not WindowInfo selectedWindow)
+            throw new InvalidOperationException("먼저 방송할 화면을 선택해 주세요.");
+
+        return new StreamingOptions
+        {
+            SourceWindow = selectedWindow,
+            ServerUrl = ServerUrlBox.Text.Trim(),
+            StreamKey = StreamKeyBox.Password.Trim(),
+            OutputHeight = SelectedTag(ResolutionCombo, 1080),
+            FrameRate = SelectedTag(FrameRateCombo, 30),
+            AudioDevice = UseMicCheck.IsChecked == true ? AudioDeviceCombo.SelectedItem as AudioDevice : null,
+            CaptureSystemAudio = UseSecondaryAudioCheck.IsChecked == true,
+            PrivacyMasks = _privacyMasks.ToList(),
+            OverlayRegions = _overlayRegions.ToList()
+        };
+    }
+
     private async void StartButton_Click(object sender, RoutedEventArgs e)
     {
         if (WindowCombo.SelectedItem is not WindowInfo selectedWindow)
@@ -1353,18 +1650,7 @@ public partial class MainWindow : Window
             }
         }
 
-        var options = new StreamingOptions
-        {
-            SourceWindow = selectedWindow,
-            ServerUrl = serverUrl,
-            StreamKey = StreamKeyBox.Password.Trim(),
-            OutputHeight = SelectedTag(ResolutionCombo, 1080),
-            FrameRate = SelectedTag(FrameRateCombo, 30),
-            AudioDevice = audioDevice,
-            CaptureSystemAudio = UseSecondaryAudioCheck.IsChecked == true,
-            PrivacyMasks = _privacyMasks.ToList(),
-            OverlayRegions = _overlayRegions.ToList()
-        };
+        var options = BuildStreamingOptions();
 
         PrivacyMaskToggle.IsChecked = false;
         SetControlsEnabled(false);
@@ -1374,6 +1660,7 @@ public partial class MainWindow : Window
         {
             SaveSettings();
             await _streamer.StartAsync(options);
+            SetControlsEnabled(false);
             _broadcastStartedUtc = DateTime.UtcNow;
             _elapsedTimer.Start();
             StartButton.Visibility = Visibility.Collapsed;
@@ -1385,12 +1672,15 @@ public partial class MainWindow : Window
             HeaderStatusText.Text = "방송 중";
             SetStatus("실시간 방송을 송출하고 있습니다", "방송 종료 버튼을 누르면 안전하게 연결을 종료합니다.", true);
 
-            // 방송이 시작된 뒤에야(RTMP pull 방식이라 서버에 스트림이 이미 올라가
-            // 있어야 함) 녹화를 시작할 수 있으므로, 여기서 비로소 녹화 버튼을 켠다.
+            // 방송이 실제 송출 중일 때만 별도 녹화를 시작할 수 있으므로 여기서 켠다.
             RecordingStartButton.Visibility = Visibility.Visible;
             RecordingStartButton.IsEnabled = true;
             RecordingStopButton.Visibility = Visibility.Collapsed;
             RecordingStatusText.Text = string.Empty;
+        }
+        catch (OperationCanceledException) when (_closing)
+        {
+            // Closing the window cancels startup; no UI remains to report that cancellation.
         }
         catch (Exception ex)
         {
@@ -1526,7 +1816,14 @@ public partial class MainWindow : Window
 
     private void SetControlsEnabled(bool enabled)
     {
-        WindowCombo.IsEnabled = enabled;
+        bool liveSceneEditing = enabled || _streamer.IsUsingVideoCompositor;
+        SceneListBox.IsEnabled = liveSceneEditing;
+        AddSceneButton.IsEnabled = liveSceneEditing;
+        RemoveSceneButton.IsEnabled = liveSceneEditing;
+        WindowCombo.IsEnabled = liveSceneEditing;
+        AddOverlayButton.IsEnabled = liveSceneEditing;
+        RemoveOverlayButton.IsEnabled = liveSceneEditing;
+        ToggleSourceVisibilityButton.IsEnabled = liveSceneEditing;
         ResolutionCombo.IsEnabled = enabled;
         FrameRateCombo.IsEnabled = enabled;
         UseMicCheck.IsEnabled = enabled;
@@ -1536,8 +1833,8 @@ public partial class MainWindow : Window
         StreamKeyBox.IsEnabled = enabled;
         RememberKeyCheck.IsEnabled = enabled;
         SaveSettingsButton.IsEnabled = enabled;
-        PrivacyMaskToggle.IsEnabled = enabled;
-        ClearPrivacyMasksButton.IsEnabled = enabled;
+        PrivacyMaskToggle.IsEnabled = liveSceneEditing;
+        ClearPrivacyMasksButton.IsEnabled = liveSceneEditing;
         SelectRegionButton.IsEnabled = enabled;
         StartButton.IsEnabled = enabled;
     }
@@ -1561,7 +1858,7 @@ public partial class MainWindow : Window
         if (_closing)
             return;
 
-        if (_streamer.IsStreaming)
+        if (_streamer.IsStreaming || _streamer.IsStarting)
         {
             e.Cancel = true;
             _closing = true;

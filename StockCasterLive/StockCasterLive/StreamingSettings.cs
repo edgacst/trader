@@ -30,6 +30,8 @@ public sealed class StreamingSettings
     // 창 선택 모드에서는 창 핸들이 재실행할 때마다 바뀌므로 프로세스명+제목으로 식별해
     // 다음 실행에서도 같은 창을 다시 고르면 모자이크가 자동으로 복원되게 한다.
     public string SavedMaskSourceKey { get; set; } = string.Empty;
+    public List<SceneProfile> Scenes { get; set; } = new();
+    public string ActiveSceneId { get; set; } = string.Empty;
 
     private static string SettingsPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),

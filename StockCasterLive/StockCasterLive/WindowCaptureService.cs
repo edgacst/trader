@@ -424,10 +424,10 @@ public static class WindowCaptureService
 
         int left = GetSystemMetrics(smXVirtualScreen);
         int top = GetSystemMetrics(smYVirtualScreen);
-        int right = left + GetSystemMetrics(smCxVirtualScreen);
-        int bottom = top + GetSystemMetrics(smCyVirtualScreen);
+        long right = (long)left + GetSystemMetrics(smCxVirtualScreen);
+        long bottom = (long)top + GetSystemMetrics(smCyVirtualScreen);
         return region.X >= left && region.Y >= top &&
-               region.X + region.Width <= right && region.Y + region.Height <= bottom;
+               (long)region.X + region.Width <= right && (long)region.Y + region.Height <= bottom;
     }
 
     public static BitmapSource? CaptureWindow(nint handle)

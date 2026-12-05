@@ -1,8 +1,10 @@
+using System.Net;
 using System.Net.WebSockets;
 using System.Security.Claims;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.HttpOverrides;
 using StockCasterPlatform;
 
 string contentRoot = ResolveContentRoot();
@@ -14,6 +16,15 @@ var builder = WebApplication.CreateBuilder(new WebApplicationOptions
 });
 
 builder.WebHost.UseUrls(builder.Configuration["WebServer:Urls"] ?? "http://0.0.0.0:5075");
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor |
+                               ForwardedHeaders.XForwardedHost |
+                               ForwardedHeaders.XForwardedProto;
+    options.KnownIPNetworks.Clear();
+    options.KnownProxies.Add(IPAddress.Loopback);
+    options.KnownProxies.Add(IPAddress.IPv6Loopback);
+});
 builder.Services.AddSingleton<BroadcastSecurityService>();
 builder.Services.AddSingleton<EmailDeliveryService>();
 builder.Services.AddSingleton<LoginAttemptService>();
@@ -21,14 +32,27 @@ builder.Services.AddSingleton<ModerationService>();
 builder.Services.AddSingleton<MediaServerHostedService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<MediaServerHostedService>());
 builder.Services.AddSingleton<MemberStore>();
+builder.Services.AddSingleton<BoardStore>();
+builder.Services.AddSingleton<SubscriptionStore>();
+builder.Services.AddSingleton<ReferralStore>();
 builder.Services.AddSingleton<BroadcastInfoService>();
 builder.Services.AddSingleton<LiveStatusService>();
 builder.Services.AddSingleton<BroadcastAlertService>();
 builder.Services.AddHostedService(provider => provider.GetRequiredService<BroadcastAlertService>());
 builder.Services.AddSingleton<ChatPolicyService>();
 builder.Services.AddSingleton<ChatService>();
-builder.Services.AddSingleton<ReplayService>();
+builder.Services.AddSingleton<EducationVideoService>();
 builder.Services.AddSingleton<TickerService>();
+// 교육 영상은 관리자가 파일을 직접 업로드하므로 기본 요청 크기 제한(폼 128MB,
+// Kestrel 30MB)으로는 짧은 영상도 못 올린다. 넉넉하게 2GB로 올려준다.
+builder.WebHost.ConfigureKestrel(options =>
+{
+    options.Limits.MaxRequestBodySize = 2_147_483_648;
+});
+builder.Services.Configure<Microsoft.AspNetCore.Http.Features.FormOptions>(options =>
+{
+    options.MultipartBodyLengthLimit = 2_147_483_648;
+});
 builder.Services
     .AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
     .AddCookie(options =>
@@ -55,11 +79,6 @@ builder.Services.AddHttpClient("MediaStatus", client =>
 {
     client.BaseAddress = new Uri("http://127.0.0.1:9997");
     client.Timeout = TimeSpan.FromSeconds(2);
-});
-builder.Services.AddHttpClient("MediaPlayback", client =>
-{
-    client.BaseAddress = new Uri("http://127.0.0.1:9996");
-    client.Timeout = TimeSpan.FromMinutes(30);
 });
 builder.Services.AddHttpClient("MediaApi", client =>
 {
@@ -88,10 +107,12 @@ builder.Services.AddRateLimiter(options =>
 var app = builder.Build();
 
 await app.Services.GetRequiredService<MemberStore>().InitializeAsync(CancellationToken.None);
+await app.Services.GetRequiredService<BoardStore>().InitializeAsync(CancellationToken.None);
 await app.Services.GetRequiredService<BroadcastInfoService>().GetAsync(CancellationToken.None);
 await app.Services.GetRequiredService<ChatPolicyService>().GetAsync(CancellationToken.None);
 await app.Services.GetRequiredService<TickerService>().GetAsync(CancellationToken.None);
 
+app.UseForwardedHeaders();
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
@@ -131,7 +152,7 @@ app.Use(async (context, next) =>
 });
 
 app.MapGet("/live", () => Results.Redirect("/live.html"));
-app.MapGet("/replays", () => Results.Redirect("/replays.html"));
+app.MapGet("/education", () => Results.Redirect("/education.html"));
 app.MapGet("/studio", () => Results.Redirect("/studio.html"));
 app.MapGet("/admin", () => Results.Redirect("/admin.html"));
 
@@ -185,22 +206,40 @@ app.MapGet("/api/studio/config", async (
     });
 }).RequireAuthorization(policy => policy.RequireRole(MemberRoles.Admin, MemberRoles.Broadcaster));
 
-app.MapGet("/api/replays", async (ReplayService replays, CancellationToken cancellationToken) =>
-    Results.Ok(await replays.GetReplaysAsync(false, cancellationToken)));
+app.MapGet("/api/education/videos", async (EducationVideoService videos, CancellationToken cancellationToken) =>
+    Results.Ok(await videos.GetVideosAsync(false, cancellationToken)))
+    .RequireAuthorization();
 
-app.MapGet("/api/replays/{id}/thumbnail.svg", async (
+app.MapGet("/api/education/videos/{id}/thumbnail.svg", async (
     string id,
-    ReplayService replays,
+    EducationVideoService videos,
     CancellationToken cancellationToken) =>
 {
-    ReplayItem? replay = await replays.GetReplayAsync(id, false, cancellationToken);
-    return replay is null
+    EducationVideoItem? video = await videos.GetVideoAsync(id, false, cancellationToken);
+    return video is null
         ? Results.NotFound()
-        : Results.Content(ReplayService.BuildThumbnailSvg(replay), "image/svg+xml; charset=utf-8");
+        : Results.Content(EducationVideoService.BuildThumbnailSvg(video), "image/svg+xml; charset=utf-8");
 });
 
-app.MapGet("/api/replays/{id}/video", StreamReplayAsync)
+app.MapGet("/api/education/videos/{id}/video", StreamEducationVideoAsync)
     .RequireAuthorization();
+
+app.MapPost("/api/education/videos/{id}/view", async (
+    string id,
+    HttpContext context,
+    MemberStore members,
+    EducationVideoService videos,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+    if (!MemberTiers.CanWatchEducation(member))
+        return Results.Forbid();
+
+    EducationVideoResult result = await videos.RegisterViewAsync(id, cancellationToken);
+    return result.Success ? Results.Ok(result.Video) : Results.NotFound();
+}).RequireAuthorization();
 
 app.MapPost("/api/auth/register", async (
     RegisterRequest request,
@@ -213,9 +252,11 @@ app.MapPost("/api/auth/register", async (
         request.Username ?? string.Empty,
         request.DisplayName ?? string.Empty,
         request.Email ?? string.Empty,
+        request.PhoneNumber ?? string.Empty,
         request.Password ?? string.Empty,
         request.TermsAccepted,
         request.PrivacyAccepted,
+        request.ReferrerCode,
         cancellationToken);
     if (!result.Success || result.Member is null)
         return Results.BadRequest(new { error = result.Error });
@@ -331,6 +372,26 @@ app.MapPost("/api/auth/logout", async (HttpContext context) =>
     return Results.Ok(new { success = true });
 });
 
+app.MapPost("/api/auth/change-password", async (
+    ChangePasswordRequest request,
+    HttpContext context,
+    MemberStore members,
+    CancellationToken cancellationToken) =>
+{
+    Guid? memberId = GetMemberId(context.User);
+    if (memberId is null)
+        return Results.Unauthorized();
+
+    MemberResult result = await members.ChangePasswordAsync(
+        memberId.Value,
+        request.CurrentPassword ?? string.Empty,
+        request.NewPassword ?? string.Empty,
+        cancellationToken);
+    return result.Success
+        ? Results.Ok(new { success = true })
+        : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization();
+
 app.MapPost("/api/auth/withdraw", async (
     WithdrawRequest request,
     HttpContext context,
@@ -383,6 +444,295 @@ app.MapPost("/api/reports", async (
     return Results.Ok(new { success = true, reportId = report.Id });
 }).RequireAuthorization();
 
+app.MapGet("/api/board/posts", async (
+    string? board,
+    int? page,
+    int? pageSize,
+    BoardStore boardStore,
+    CancellationToken cancellationToken) =>
+{
+    if (!BoardTypes.IsValid(board))
+        return Results.BadRequest(new { error = "게시판 종류가 올바르지 않습니다." });
+
+    BoardPostPage result = await boardStore.GetPostsAsync(board!, page ?? 1, pageSize ?? 20, cancellationToken);
+    return Results.Ok(result);
+}).RequireAuthorization();
+
+app.MapGet("/api/board/posts/{id:guid}", async (
+    Guid id,
+    BoardStore boardStore,
+    CancellationToken cancellationToken) =>
+{
+    BoardPostDetail? post = await boardStore.GetPostAsync(id, true, cancellationToken);
+    return post is null ? Results.NotFound(new { error = "게시글을 찾을 수 없습니다." }) : Results.Ok(post);
+}).RequireAuthorization();
+
+app.MapPost("/api/board/posts", CreateBoardPostAsync)
+    .RequireAuthorization();
+
+app.MapPut("/api/board/posts/{id:guid}", async (
+    Guid id,
+    BoardPostUpdateRequest request,
+    HttpContext context,
+    MemberStore members,
+    BoardStore boardStore,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    BoardResult result = await boardStore.UpdatePostAsync(id, member.Id, member.IsAdmin, request.Title, request.Content, cancellationToken);
+    return result.Success ? Results.Ok(new { success = true }) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization();
+
+app.MapDelete("/api/board/posts/{id:guid}", async (
+    Guid id,
+    HttpContext context,
+    MemberStore members,
+    BoardStore boardStore,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    BoardResult result = await boardStore.DeletePostAsync(id, member.Id, member.IsAdmin, cancellationToken);
+    return result.Success ? Results.Ok(new { success = true }) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization();
+
+app.MapPost("/api/board/posts/{id:guid}/comments", async (
+    Guid id,
+    BoardCommentCreateRequest request,
+    HttpContext context,
+    MemberStore members,
+    BoardStore boardStore,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    BoardCommentResult result = await boardStore.AddCommentAsync(id, member.Id, member.DisplayName, request.Content, cancellationToken);
+    return result.Success ? Results.Ok(result.Comment) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization();
+
+app.MapDelete("/api/board/comments/{id:guid}", async (
+    Guid id,
+    HttpContext context,
+    MemberStore members,
+    BoardStore boardStore,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    BoardResult result = await boardStore.DeleteCommentAsync(id, member.Id, member.IsAdmin, cancellationToken);
+    return result.Success ? Results.Ok(new { success = true }) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization();
+
+app.MapGet("/api/board/images/{fileName}", (string fileName, BoardStore boardStore) =>
+{
+    string? path = boardStore.ResolveImagePath(fileName);
+    if (path is null)
+        return Results.NotFound();
+
+    string contentType = Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".png" => "image/png",
+        ".gif" => "image/gif",
+        ".webp" => "image/webp",
+        _ => "image/jpeg"
+    };
+    return Results.File(path, contentType);
+}).RequireAuthorization();
+
+// ---- 정회원 구독 신청(계좌이체) ----
+// 가격/기간은 항상 서버의 SubscriptionPlans 카탈로그에서만 가져온다. 클라이언트는
+// PlanKey만 보내고, 실제 입금 확인 및 등급 부여는 관리자가 admin 페이지에서
+// 신청 내역을 확인한 뒤 승인해야만 이루어진다.
+app.MapGet("/api/subscription/plans", () => Results.Ok(SubscriptionPlans.All));
+
+app.MapPost("/api/subscription/requests", async (
+    SubscriptionRequestCreateRequest request,
+    HttpContext context,
+    MemberStore members,
+    SubscriptionStore subscriptions,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    SubscriptionPlanInfo? plan = SubscriptionPlans.Find(request.PlanKey);
+    if (plan is null)
+        return Results.BadRequest(new { error = "구독 플랜을 다시 선택해 주세요." });
+
+    SubscriptionRequestResult result = await subscriptions.CreateAsync(member.Id, member.DisplayName, member.Username, plan, cancellationToken);
+    return result.Success ? Results.Ok(result.Request) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization();
+
+app.MapGet("/api/subscription/requests/mine", async (
+    HttpContext context,
+    MemberStore members,
+    SubscriptionStore subscriptions,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    IReadOnlyList<SubscriptionRequest> mine = (await subscriptions.GetAllAsync(cancellationToken))
+        .Where(request => request.MemberId == member.Id)
+        .ToList();
+    return Results.Ok(mine);
+}).RequireAuthorization();
+
+app.MapGet("/api/admin/subscription-requests", async (
+    SubscriptionStore subscriptions,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await subscriptions.GetAllAsync(cancellationToken)))
+    .RequireAuthorization(policy => policy.RequireRole(MemberRoles.Admin));
+
+app.MapPost("/api/admin/subscription-requests/{id:guid}/confirm", async (
+    Guid id,
+    MemberStore members,
+    SubscriptionStore subscriptions,
+    ReferralStore referrals,
+    CancellationToken cancellationToken) =>
+{
+    SubscriptionRequest? request = await subscriptions.FindAsync(id, cancellationToken);
+    if (request is null)
+        return Results.NotFound(new { error = "신청 내역을 찾을 수 없습니다." });
+
+    SubscriptionRequestResult statusResult = await subscriptions.SetStatusAsync(id, SubscriptionRequestStatus.Confirmed, cancellationToken);
+    if (!statusResult.Success)
+        return Results.BadRequest(new { error = statusResult.Error });
+
+    // 입금 확인 처리 후 실제 회원 등급(Tier=Premium)과 만료일을 부여한다. 기존에
+    // 활성 상태인 구독이 남아 있으면 그 만료일부터 이어서 연장한다.
+    MemberResult grantResult = await members.GrantSubscriptionAsync(request.MemberId, request.PlanKey, request.DurationMonths, cancellationToken);
+    if (!grantResult.Success || grantResult.Member is null)
+        return Results.BadRequest(new { error = grantResult.Error ?? "회원 등급을 부여하지 못했습니다." });
+
+    // 이 회원이 추천을 받아 가입했다면, 추천인에게 적립금을 지급한다.
+    if (grantResult.Member.ReferredByMemberId is Guid referrerId)
+    {
+        await referrals.CreditForConfirmedSubscriptionAsync(
+            referrerId,
+            request.MemberId,
+            request.MemberDisplayName,
+            request.MemberUsername,
+            request.Id,
+            request.PlanLabel,
+            request.AmountWon,
+            cancellationToken);
+    }
+
+    return Results.Ok(new { request = statusResult.Request, member = MemberStore.ToView(grantResult.Member) });
+}).RequireAuthorization(policy => policy.RequireRole(MemberRoles.Admin));
+
+app.MapPost("/api/admin/subscription-requests/{id:guid}/reject", async (
+    Guid id,
+    SubscriptionStore subscriptions,
+    CancellationToken cancellationToken) =>
+{
+    SubscriptionRequestResult result = await subscriptions.SetStatusAsync(id, SubscriptionRequestStatus.Rejected, cancellationToken);
+    return result.Success ? Results.Ok(result.Request) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization(policy => policy.RequireRole(MemberRoles.Admin));
+
+app.MapGet("/api/admin/referral-payouts", async (
+    ReferralStore referrals,
+    CancellationToken cancellationToken) =>
+    Results.Ok(await referrals.GetAllPayoutsAsync(cancellationToken)))
+    .RequireAuthorization(policy => policy.RequireRole(MemberRoles.Admin));
+
+app.MapPost("/api/admin/referral-payouts/{id:guid}/approve", async (
+    Guid id,
+    ReferralStore referrals,
+    CancellationToken cancellationToken) =>
+{
+    ReferralPayoutResult result = await referrals.SetPayoutStatusAsync(id, ReferralPayoutStatus.Completed, cancellationToken);
+    return result.Success ? Results.Ok(result.Payout) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization(policy => policy.RequireRole(MemberRoles.Admin));
+
+app.MapPost("/api/admin/referral-payouts/{id:guid}/reject", async (
+    Guid id,
+    ReferralStore referrals,
+    CancellationToken cancellationToken) =>
+{
+    ReferralPayoutResult result = await referrals.SetPayoutStatusAsync(id, ReferralPayoutStatus.Rejected, cancellationToken);
+    return result.Success ? Results.Ok(result.Payout) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization(policy => policy.RequireRole(MemberRoles.Admin));
+
+app.MapGet("/api/referral/summary", async (
+    HttpContext context,
+    MemberStore members,
+    ReferralStore referrals,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    ReferralSummary summary = await referrals.GetSummaryAsync(member.Id, cancellationToken);
+    return Results.Ok(new
+    {
+        referralCode = member.Username,
+        totalEarnedWon = summary.TotalEarnedWon,
+        reservedWon = summary.ReservedWon,
+        availableWon = summary.AvailableWon,
+        referredMemberCount = summary.ReferredMemberCount
+    });
+}).RequireAuthorization();
+
+app.MapGet("/api/referral/payouts/mine", async (
+    HttpContext context,
+    MemberStore members,
+    ReferralStore referrals,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    return Results.Ok(await referrals.GetPayoutsForMemberAsync(member.Id, cancellationToken));
+}).RequireAuthorization();
+
+app.MapGet("/api/referral/referred-members", async (
+    HttpContext context,
+    MemberStore members,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    return Results.Ok(await members.GetReferredMembersAsync(member.Id, cancellationToken));
+}).RequireAuthorization();
+
+app.MapPost("/api/referral/payouts", async (
+    ReferralPayoutCreateRequest request,
+    HttpContext context,
+    MemberStore members,
+    ReferralStore referrals,
+    CancellationToken cancellationToken) =>
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+        return Results.Unauthorized();
+
+    ReferralPayoutResult result = await referrals.CreatePayoutRequestAsync(
+        member.Id,
+        member.DisplayName,
+        member.Username,
+        request.AmountWon,
+        request.BankInfo,
+        cancellationToken);
+    return result.Success ? Results.Ok(result.Payout) : Results.BadRequest(new { error = result.Error });
+}).RequireAuthorization();
+
 app.Map("/ws/chat", async context =>
 {
     if (!context.WebSockets.IsWebSocketRequest)
@@ -414,20 +764,17 @@ app.Map("/ws/chat", async context =>
 app.MapGet("/api/admin/summary", async (
     MemberStore members,
     ChatService chat,
-    ReplayService replays,
     CancellationToken cancellationToken) =>
 {
     IReadOnlyList<MemberView> memberList = await members.GetMembersAsync(cancellationToken);
     IReadOnlyList<ChatMessage> messages = await chat.GetMessagesAsync(cancellationToken);
-    IReadOnlyList<ReplayItem> replayList = await replays.GetReplaysAsync(true, cancellationToken);
     return Results.Ok(new
     {
         memberCount = memberList.Count,
         mutedCount = memberList.Count(member => member.IsMuted),
-        premiumCount = memberList.Count(member => member.IsAdmin || member.Tier == MemberTiers.Premium),
+        premiumCount = memberList.Count(member => member.IsAdmin || member.IsPremiumActive),
         messageCount = messages.Count,
-        onlineCount = chat.OnlineCount,
-        replayCount = replayList.Count
+        onlineCount = chat.OnlineCount
     });
 }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
@@ -638,26 +985,29 @@ app.MapDelete("/api/admin/messages/{messageId:guid}", async (
     return removed ? Results.Ok(new { success = true }) : Results.NotFound(new { error = "메시지를 찾을 수 없습니다." });
 }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
-app.MapGet("/api/admin/replays", async (ReplayService replays, CancellationToken cancellationToken) =>
-    Results.Ok(await replays.GetReplaysAsync(true, cancellationToken)))
+app.MapGet("/api/admin/education/videos", async (EducationVideoService videos, CancellationToken cancellationToken) =>
+    Results.Ok(await videos.GetVideosAsync(true, cancellationToken)))
     .RequireAuthorization(policy => policy.RequireRole("Admin"));
 
-app.MapPut("/api/admin/replays/{id}", async (
+app.MapPost("/api/admin/education/videos", UploadEducationVideoAsync)
+    .RequireAuthorization(policy => policy.RequireRole("Admin"));
+
+app.MapPut("/api/admin/education/videos/{id}", async (
     string id,
-    ReplayUpdateRequest request,
-    ReplayService replays,
+    EducationVideoUpdateRequest request,
+    EducationVideoService videos,
     CancellationToken cancellationToken) =>
 {
-    ReplayResult result = await replays.UpdateAsync(id, request.Title ?? string.Empty, request.IsPublished, cancellationToken);
-    return result.Success ? Results.Ok(result.Replay) : Results.BadRequest(new { error = result.Error });
+    EducationVideoResult result = await videos.UpdateAsync(id, request.Title, request.Description, request.IsPublished, cancellationToken);
+    return result.Success ? Results.Ok(result.Video) : Results.BadRequest(new { error = result.Error });
 }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
-app.MapDelete("/api/admin/replays/{id}", async (
+app.MapDelete("/api/admin/education/videos/{id}", async (
     string id,
-    ReplayService replays,
+    EducationVideoService videos,
     CancellationToken cancellationToken) =>
 {
-    ReplayResult result = await replays.DeleteAsync(id, cancellationToken);
+    EducationVideoResult result = await videos.DeleteAsync(id, cancellationToken);
     return result.Success ? Results.Ok(new { success = true }) : Results.BadRequest(new { error = result.Error });
 }).RequireAuthorization(policy => policy.RequireRole("Admin"));
 
@@ -670,11 +1020,11 @@ app.MapGet("/health", (MediaServerHostedService mediaServer) => Results.Ok(new
 
 app.Run();
 
-static async Task StreamReplayAsync(
+static async Task StreamEducationVideoAsync(
     string id,
     HttpContext context,
     MemberStore members,
-    ReplayService replays,
+    EducationVideoService videos,
     CancellationToken cancellationToken)
 {
     Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
@@ -683,42 +1033,135 @@ static async Task StreamReplayAsync(
         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
         return;
     }
-    if (!MemberTiers.CanWatchReplay(member))
+    if (!MemberTiers.CanWatchEducation(member))
     {
         context.Response.StatusCode = StatusCodes.Status403Forbidden;
-        await context.Response.WriteAsJsonAsync(new { error = "다시보기는 프리미엄 회원에게 제공됩니다." }, cancellationToken);
         return;
     }
 
-    ReplayItem? replay = await replays.GetReplayAsync(id, context.User.IsInRole("Admin"), cancellationToken);
-    if (replay is null)
+    EducationVideoItem? video = await videos.GetVideoAsync(id, context.User.IsInRole("Admin"), cancellationToken);
+    if (video is null)
     {
         context.Response.StatusCode = StatusCodes.Status404NotFound;
         return;
     }
 
-    string? localVideoPath = replays.GetLocalVideoPath(replay);
-    if (localVideoPath is not null)
+    string? localVideoPath = await videos.GetLocalVideoPathAsync(id, cancellationToken);
+    if (localVideoPath is null)
     {
-        context.Response.Headers.CacheControl = "private, no-store";
-        await Results.File(
-            localVideoPath,
-            contentType: "video/mp4",
-            enableRangeProcessing: true).ExecuteAsync(context);
+        context.Response.StatusCode = StatusCodes.Status404NotFound;
         return;
     }
 
-    using HttpResponseMessage upstream = await replays.OpenVideoAsync(replay, cancellationToken);
-    context.Response.StatusCode = (int)upstream.StatusCode;
     context.Response.Headers.CacheControl = "private, no-store";
-    context.Response.ContentType = upstream.Content.Headers.ContentType?.ToString() ?? "video/mp4";
-    if (upstream.Content.Headers.ContentLength is long length)
-        context.Response.ContentLength = length;
+    string contentType = Path.GetExtension(localVideoPath).ToLowerInvariant() switch
+    {
+        ".webm" => "video/webm",
+        ".mov" => "video/quicktime",
+        _ => "video/mp4"
+    };
+    await Results.File(localVideoPath, contentType: contentType, enableRangeProcessing: true).ExecuteAsync(context);
+}
 
-    if (!upstream.IsSuccessStatusCode)
+static async Task UploadEducationVideoAsync(
+    HttpContext context,
+    EducationVideoService videos,
+    CancellationToken cancellationToken)
+{
+    if (!context.Request.HasFormContentType)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { error = "잘못된 요청 형식입니다." }, cancellationToken);
         return;
+    }
 
-    await upstream.Content.CopyToAsync(context.Response.Body, cancellationToken);
+    IFormCollection form = await context.Request.ReadFormAsync(cancellationToken);
+    string title = form["title"].ToString();
+    string description = form["description"].ToString();
+    IFormFile? file = form.Files["file"];
+    if (file is null || file.Length == 0)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { error = "업로드할 영상 파일을 선택해 주세요." }, cancellationToken);
+        return;
+    }
+
+    EducationVideoResult result;
+    await using (Stream stream = file.OpenReadStream())
+    {
+        result = await videos.UploadAsync(title, description, stream, file.FileName, cancellationToken);
+    }
+
+    if (!result.Success)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { error = result.Error }, cancellationToken);
+        return;
+    }
+    await context.Response.WriteAsJsonAsync(result.Video, cancellationToken);
+}
+
+static async Task CreateBoardPostAsync(
+    HttpContext context,
+    MemberStore members,
+    BoardStore boardStore,
+    CancellationToken cancellationToken)
+{
+    Member? member = await GetCurrentMemberAsync(context, members, cancellationToken);
+    if (member is null)
+    {
+        context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+        return;
+    }
+
+    if (!context.Request.HasFormContentType)
+    {
+        context.Response.StatusCode = StatusCodes.Status400BadRequest;
+        await context.Response.WriteAsJsonAsync(new { error = "잘못된 요청 형식입니다." }, cancellationToken);
+        return;
+    }
+
+    IFormCollection form = await context.Request.ReadFormAsync(cancellationToken);
+    string board = form["board"].ToString();
+    string title = form["title"].ToString();
+    string content = form["content"].ToString();
+
+    // 공지사항 게시판은 운영자만 글을 쓸 수 있다. 수익인증/질문 게시판은 기존처럼
+    // 로그인한 회원이면 누구나 작성 가능하다.
+    if (board == BoardTypes.Notice && member.Role != MemberRoles.Admin)
+    {
+        context.Response.StatusCode = StatusCodes.Status403Forbidden;
+        await context.Response.WriteAsJsonAsync(new { error = "공지사항은 운영자만 작성할 수 있습니다." }, cancellationToken);
+        return;
+    }
+
+    var streams = new List<Stream>();
+    try
+    {
+        var images = new List<(Stream Stream, string FileName)>();
+        foreach (IFormFile file in form.Files)
+        {
+            if (file.Length == 0)
+                continue;
+            Stream stream = file.OpenReadStream();
+            streams.Add(stream);
+            images.Add((stream, file.FileName));
+        }
+
+        BoardPostResult result = await boardStore.CreateAsync(board, member.Id, member.DisplayName, title, content, images, cancellationToken);
+        if (!result.Success)
+        {
+            context.Response.StatusCode = StatusCodes.Status400BadRequest;
+            await context.Response.WriteAsJsonAsync(new { error = result.Error }, cancellationToken);
+            return;
+        }
+        await context.Response.WriteAsJsonAsync(result.Post, cancellationToken);
+    }
+    finally
+    {
+        foreach (Stream stream in streams)
+            await stream.DisposeAsync();
+    }
 }
 
 static async Task StreamLiveAssetAsync(

@@ -24,4 +24,6 @@ public sealed record OverlayRegion(
     double X,
     double Y,
     double Width,
-    double Height);
+    double Height,
+    string SourceWindowProcessName = "",
+    bool IsVisible = true);

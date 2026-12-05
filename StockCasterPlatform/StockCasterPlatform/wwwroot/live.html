@@ -1,37 +1,47 @@
 <!doctype html>
-<html lang="ko">
+<html lang="ko" class="live-document">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#15152f">
-  <title>StockCaster Live 방송</title>
-  <link rel="stylesheet" href="/styles.css?v=20260815.2" onerror="setTimeout(() => { this.href = '/styles.css?v=20260815.2&amp;retry=' + Date.now(); }, 1200)">
+  <title>에드가 해외선물아카데미 라이브 방송</title>
+  <link rel="stylesheet" href="/styles.css?v=20261007.1" onerror="setTimeout(() => { this.href = '/styles.css?v=20261007.1&amp;retry=' + Date.now(); }, 1200)">
+  <link rel="stylesheet" href="/landing.css?v=20261005.1">
   <script defer src="/lib/hls.min.js"></script>
   <script defer src="/ticker.js"></script>
   <script defer src="/webrtc-player.js"></script>
-  <script defer src="/app.js"></script>
-  <script defer src="/member-chat.js"></script>
+  <script defer src="/app.js?v=20261005.1"></script>
+  <script defer src="/member-chat.js?v=20261005.2"></script>
+  <script defer src="/market-widget.js?v=20260907.1"></script>
 </head>
-<body>
-  <header class="site-header">
-    <a class="brand" href="/" aria-label="StockCaster 홈">
+<body class="live-page">
+  <header class="site-header landing-header">
+    <a class="brand" href="/" aria-label="에드가 해외선물아카데미 홈">
       <span class="brand-mark" aria-hidden="true">
         <span class="chart-line"></span>
       </span>
       <span>
-        <strong>StockCaster</strong>
-        <small>LIVE MARKET</small>
+        <strong>에드가 해외선물아카데미</strong>
+        <small>EDGAR OVERSEAS FUTURES ACADEMY</small>
       </span>
     </a>
-    <nav class="top-nav" aria-label="주요 메뉴">
-      <a class="active" href="/live">라이브</a>
-      <a href="#broadcastSchedule">방송 일정</a>
-      <a href="/replays">다시보기</a>
+    <nav class="top-nav landing-nav" aria-label="주요 메뉴">
+      <a href="/">홈</a>
+      <a class="active" id="navLiveLink" href="/live">라이브</a>
+      <a href="#marketCard" id="navChartLink">차트 보기</a>
+      <a href="/education">교육 영상</a>
+      <a href="/investment.html">투자방법</a>
+      <a href="/chart-guide.html">챠트설명</a>
+      <a href="/board.html">게시판</a>
+      <a class="nav-cta-blink" href="/subscribe.html">정회원신청</a>
     </nav>
-    <button id="memberButton" class="member-button" type="button">로그인 · 회원가입</button>
+    <div class="header-actions landing-header-actions">
+      <a class="operator-entry" href="/admin" title="관리자 로그인">운영자</a>
+      <button id="memberButton" class="member-button landing-member-button" type="button">로그인 · 회원가입</button>
+    </div>
   </header>
 
-  <div class="risk-ticker" role="note" aria-label="주요 공지">
+  <div class="risk-ticker landing-risk-ticker" role="note" aria-label="주요 공지">
     <div class="ticker-track"></div>
   </div>
 
@@ -40,10 +50,10 @@
       <article class="broadcast-card">
         <div class="broadcast-heading">
           <div>
-            <div class="eyebrow">현재 방송중 종목</div>
             <h1 id="broadcastTitle">실시간 증권 차트 방송</h1>
           </div>
           <div class="broadcast-meta">
+            <button id="marketToggleButton" class="view-mode-button hidden" type="button" aria-pressed="false">📈 차트 보기</button>
             <button id="theaterButton" class="view-mode-button" type="button" aria-pressed="false">▣ 초대형 화면</button>
             <span id="liveBadge" class="status-badge offline"><i></i><span>방송 대기</span></span>
             <span class="viewer-count" title="현재 시청자 수">◉ <b id="viewerCount">0</b>명</span>
@@ -61,27 +71,41 @@
             <button id="retryButton" class="retry-button" type="button">방송 상태 확인</button>
           </div>
           <div class="connecting-pill" id="connectingPill"><i></i> 영상 연결 중</div>
+          <button id="muteButton" class="mute-button" type="button" title="소리 켜기" aria-label="소리 켜기">🔇</button>
           <button id="fullscreenButton" class="fullscreen-button" type="button" title="브라우저 전체화면" aria-label="브라우저 전체화면">⛶</button>
         </div>
 
         <div class="broadcast-footer">
-          <div class="host-avatar">SC</div>
+          <div class="host-avatar">EA</div>
           <div class="host-copy">
-            <strong>StockCaster 전문가 방송</strong>
+            <strong>에드가 해외선물아카데미 전문가 방송</strong>
             <span id="broadcastDescription">실시간 차트 분석과 시장 흐름을 전달합니다.</span>
           </div>
           <button id="scheduleReminderButton" class="follow-button" type="button">방송 알림 켜기</button>
         </div>
       </article>
 
-      <section class="info-card">
+      <section class="info-card hidden">
         <h2>방송 안내</h2>
         <div class="info-grid">
           <div><span>방송 상태</span><strong id="detailStatus">방송 대기</strong></div>
           <div><span>영상 품질</span><strong id="qualityText">자동</strong></div>
-          <div><span>회원 기능</span><strong>무료 라이브 · 프리미엄 다시보기</strong></div>
+          <div><span>회원 기능</span><strong>무료 라이브 · 교육 영상</strong></div>
         </div>
         <p>시청 환경에 따라 영상 시작까지 몇 초가 걸릴 수 있습니다. 방송이 끊기면 자동으로 다시 연결합니다.</p>
+      </section>
+
+      <section class="market-card hidden" id="marketCard">
+        <div class="panel-heading compact">
+          <div><h2>주요 지수·원자재</h2><span>실시간 시세를 함께 확인하세요</span></div>
+        </div>
+        <div class="market-tabs" role="tablist" aria-label="시세 종목 선택">
+          <button type="button" class="market-tab active" role="tab" aria-selected="true" data-symbol="OANDA:NAS100USD">나스닥</button>
+          <button type="button" class="market-tab" role="tab" aria-selected="false" data-symbol="CAPITALCOM:OIL_CRUDE">국제유가</button>
+          <button type="button" class="market-tab" role="tab" aria-selected="false" data-symbol="TVC:GOLD">금</button>
+          <button type="button" class="market-tab" role="tab" aria-selected="false" data-symbol="CAPITALCOM:HK50">항셍지수</button>
+        </div>
+        <div id="marketWidget" class="market-widget"></div>
       </section>
     </section>
 
@@ -94,6 +118,7 @@
           </div>
           <span id="chatConnectionBadge" class="coming-badge">로그인 필요</span>
         </div>
+        <div id="chatOnlineList" class="chat-online-list hidden"></div>
         <div id="chatPinnedNotice" class="chat-pinned-notice hidden"><b>관리자 공지</b><span id="chatPinnedNoticeText"></span></div>
         <div id="chatLoggedOut" class="chat-empty">
           <div class="chat-bubbles" aria-hidden="true"><i></i><i></i></div>
@@ -125,7 +150,7 @@
   </main>
 
   <footer class="site-footer">
-    <span>StockCaster Platform 0.8 · 에드가씨에스트</span>
+    <span>에드가 해외선물아카데미 · 에드가씨에스트</span>
     <span>문의 010-8447-9973</span>
   </footer>
 
@@ -134,7 +159,7 @@
       <button id="authCloseButton" class="modal-close" type="button" aria-label="닫기">×</button>
 
       <div id="authForms">
-        <div class="eyebrow">STOCKCASTER MEMBER</div>
+        <div class="eyebrow">EDGAR ACADEMY MEMBER</div>
         <h2 id="authTitle">회원 로그인</h2>
         <p class="auth-description">무료회원도 라이브 시청과 실시간 채팅에 참여할 수 있습니다.</p>
         <div class="auth-tabs">
@@ -153,6 +178,8 @@
           <label><span>아이디</span><input id="registerUsername" required minlength="4" maxlength="20" autocomplete="username" placeholder="영문 소문자·숫자 4~20자"></label>
           <label><span>닉네임</span><input id="registerDisplayName" required minlength="2" maxlength="20" autocomplete="nickname" placeholder="채팅에 표시할 이름"></label>
           <label><span>이메일</span><input id="registerEmail" type="email" required autocomplete="email" placeholder="인증·비밀번호 찾기에 사용"></label>
+          <label><span>연락처</span><input id="registerPhoneNumber" type="tel" required autocomplete="tel" placeholder="010-1234-5678"></label>
+          <label><span>추천인 아이디 (선택)</span><input id="registerReferrerCode" maxlength="20" autocomplete="off" placeholder="추천해주신 회원의 아이디"></label>
           <label><span>비밀번호</span><input id="registerPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="영문·숫자 포함 8자 이상"></label>
           <label class="consent-check"><input id="registerTerms" type="checkbox" required><span><a href="/terms.html" target="_blank" rel="noopener">이용약관</a>에 동의합니다.</span></label>
           <label class="consent-check"><input id="registerPrivacy" type="checkbox" required><span><a href="/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a>에 동의합니다.</span></label>
@@ -162,11 +189,12 @@
       </div>
 
       <div id="accountPanel" class="account-panel hidden">
-        <div id="accountAvatar" class="account-avatar">SC</div>
+        <div id="accountAvatar" class="account-avatar">EA</div>
         <h2 id="accountName">회원</h2>
         <p id="accountUsername">@member</p>
         <div id="accountTier" class="account-tier">무료 회원 · 라이브 시청</div>
         <button id="resendVerificationButton" class="secondary-button hidden" type="button">인증 이메일 다시 보내기</button>
+        <a class="admin-link" href="/mypage.html">마이페이지</a>
         <a id="adminLink" class="admin-link hidden" href="/admin">관리자 페이지 열기</a>
         <button id="logoutButton" class="secondary-button" type="button">로그아웃</button>
         <button id="withdrawButton" class="text-danger-button" type="button">회원 탈퇴</button>

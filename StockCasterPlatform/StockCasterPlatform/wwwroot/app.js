@@ -9,8 +9,10 @@
   const viewerCount = document.getElementById("viewerCount");
   const detailStatus = document.getElementById("detailStatus");
   const qualityText = document.getElementById("qualityText");
+  const videoStage = document.getElementById("videoStage");
   const theaterButton = document.getElementById("theaterButton");
   const fullscreenButton = document.getElementById("fullscreenButton");
+  const muteButton = document.getElementById("muteButton");
   const broadcastTitle = document.getElementById("broadcastTitle");
   const broadcastDescription = document.getElementById("broadcastDescription");
   const broadcastNotice = document.getElementById("broadcastNotice");
@@ -34,6 +36,17 @@
   let liveAccessReason = "login";
   let broadcastInfo = null;
   let reminderTimer = null;
+
+  const updateVideoPresentation = () => {
+    if (!video.videoWidth || !video.videoHeight) return;
+
+    // The sender keeps the capture's native aspect ratio instead of padding it
+    // into a fixed 16:9 frame. Match the stage to the actual stream dimensions
+    // so ultrawide chart captures are not shrunk or letterboxed unnecessarily.
+    videoStage.style.aspectRatio = `${video.videoWidth} / ${video.videoHeight}`;
+    const modeLabel = playerMode === "webrtc" ? "WebRTC" : playerMode === "hls" ? "HLS" : "영상";
+    qualityText.textContent = `${modeLabel} · ${video.videoWidth}×${video.videoHeight}`;
+  };
 
   const formatSchedule = value => {
     const date = new Date(value);
@@ -92,7 +105,7 @@
       if (remaining > 2_000_000_000) scheduleBrowserReminder();
       else {
         if ("Notification" in window && Notification.permission === "granted")
-          new Notification("StockCaster 방송 시작", { body: broadcastInfo?.title || "예정된 라이브 방송이 시작됩니다." });
+          new Notification("에드가 해외선물아카데미 방송 시작", { body: broadcastInfo?.title || "예정된 라이브 방송이 시작됩니다." });
         localStorage.removeItem("stockcaster.scheduleReminder");
         updateSchedule(lastKnownLive);
       }
@@ -106,7 +119,7 @@
     broadcastDescription.textContent = info.description || "실시간 차트 분석과 시장 흐름을 전달합니다.";
     broadcastNoticeText.textContent = info.notice || "";
     broadcastNotice.classList.toggle("hidden", !info.notice);
-    document.title = `${title} | StockCaster`;
+    document.title = `${title} | 에드가 해외선물아카데미`;
     updateSchedule(lastKnownLive);
   };
 
@@ -151,6 +164,7 @@
     video.srcObject = null;
     video.removeAttribute("src");
     video.load();
+    videoStage.style.removeProperty("aspect-ratio");
     isAttached = false;
     playerMode = "none";
     setConnecting(false);
@@ -188,7 +202,7 @@
       showOverlay("회원 로그인이 필요합니다", "무료회원도 로그인하면 라이브 방송을 시청할 수 있습니다.");
       retryButton.textContent = "로그인하고 시청";
     } else if (liveAccessReason === "denied") {
-      showOverlay("시청 권한이 없습니다", "운영자에게 회원 등급과 시청 권한을 확인해 주세요.");
+      showOverlay("라이브 방송은 정회원 전용입니다", "신규 가입 회원은 가입 후 1주일간 무료로 체험할 수 있습니다. 체험 기간이 끝났다면 정회원으로 등록해 주세요.");
       retryButton.textContent = "시청 권한 확인";
     } else {
       showOverlay("재생 정보를 불러오지 못했습니다", "잠시 후 다시 시도해 주세요.");
@@ -204,8 +218,11 @@
     showOverlay("안정 재생으로 연결하고 있습니다", "저지연 연결이 준비될 때까지 잠시만 기다려 주세요.");
 
     if (window.Hls && Hls.isSupported()) {
+      // 서버가 표준 fMP4 HLS(LL-HLS 아님)를 내보내므로 hls.js도 일반 라이브
+      // 모드로 맞춘다. LL-HLS 전용 블로킹 재요청 방식과 안 맞으면 재생이
+      // 멈춘 채 안 넘어가는 문제가 있었다.
       hls = new Hls({
-        lowLatencyMode: true,
+        lowLatencyMode: false,
         backBufferLength: 30,
         liveSyncDurationCount: 3,
         liveMaxLatencyDurationCount: 7,
@@ -218,6 +235,7 @@
         const highest = data.levels?.reduce((best, level) => level.height > best.height ? level : best, { height: 0 });
         qualityText.textContent = highest?.height ? `HLS · 최대 ${highest.height}p` : "HLS · 자동";
         video.play().catch(() => {});
+        updateVideoPresentation();
       });
       hls.on(Hls.Events.ERROR, (_, data) => {
         if (!data.fatal) return;
@@ -268,6 +286,7 @@
       await whep.start();
       if (generation !== playerGeneration || playerMode !== "webrtc") return;
       qualityText.textContent = "WebRTC · 실시간";
+      updateVideoPresentation();
       video.play().catch(() => {});
     } catch {
       if (generation === playerGeneration && playerMode === "webrtc")
@@ -287,9 +306,37 @@
   video.addEventListener("playing", () => {
     hideOverlay();
     setConnecting(false);
+    updateVideoPresentation();
   });
+  video.addEventListener("loadedmetadata", updateVideoPresentation);
+  video.addEventListener("resize", updateVideoPresentation);
   video.addEventListener("waiting", () => setConnecting(true));
   video.addEventListener("canplay", () => setConnecting(false));
+
+  // 라이브 HLS를 보다가(네이티브 컨트롤의) 일시정지를 누르고 한참 있다가 다시
+  // 재생을 누르면, 멈춰 있던 동안의 그 지점은 서버/hls.js의 라이브 버퍼
+  // 윈도우에서 이미 밀려나 사라진 경우가 많다. 그 상태에서 video.play()는
+  // 에러 없이 "성공"하지만 더 이상 존재하지 않는 지점이라 화면은 멈춘
+  // 채로 그대로 있다(먹통처럼 보임). 다시 재생될 때마다 지금(라이브
+  // 끝자락)으로 점프시켜서 이 문제를 피한다 — 실시간 방송이라 "일시정지한
+  // 지점부터 이어보기"는 어차피 의미가 없고, 유튜브 라이브 등도 같은 방식.
+  // WebRTC 모드는 버퍼/타임라인 개념이 없는 라이브 스트림이라 건드리지 않는다.
+  video.addEventListener("play", () => {
+    if (playerMode !== "hls") return;
+    const liveEdge = typeof hls?.liveSyncPosition === "number" && Number.isFinite(hls.liveSyncPosition)
+      ? hls.liveSyncPosition
+      : null;
+    try {
+      if (liveEdge !== null) {
+        video.currentTime = liveEdge;
+      } else if (video.seekable && video.seekable.length > 0) {
+        video.currentTime = Math.max(0, video.seekable.end(video.seekable.length - 1) - 0.5);
+      }
+    } catch {
+      // 아직 탐색 가능한 구간이 준비되지 않았으면(막 연결을 시작한 직후 등)
+      // 조용히 무시한다 — 곧 이어지는 정상적인 라이브 동기화에 맡긴다.
+    }
+  });
   const pollStatus = async (manual = false) => {
     try {
       const response = await fetch("/api/live/status", { cache: "no-store" });
@@ -327,7 +374,7 @@
         showOverlay(
           manual ? "현재 송출 중인 방송이 없습니다" : "방송을 준비하고 있습니다",
           manual
-            ? "StockCaster Live에서 방송 시작을 누르면 자동으로 연결됩니다."
+            ? "방송 프로그램에서 방송 시작을 누르면 자동으로 연결됩니다."
             : "방송이 시작되면 영상이 자동으로 재생됩니다."
         );
       }
@@ -373,6 +420,24 @@
     theaterButton.setAttribute("aria-pressed", String(enabled));
     theaterButton.textContent = enabled ? "▤ 채팅 화면으로" : "▣ 초대형 화면";
     window.scrollTo({ top: 0, behavior: "smooth" });
+  });
+
+  // 자동재생 정책 때문에 영상은 항상 음소거 상태로 시작한다. 시청자가 직접
+  // 눌러서 소리를 켤 수 있도록 버튼으로 명확하게 안내한다(브라우저 기본
+  // 컨트롤의 작은 스피커 아이콘만으로는 찾기 어려운 경우가 많다).
+  const updateMuteButton = () => {
+    if (!muteButton) return;
+    muteButton.textContent = video.muted ? "🔇" : "🔊";
+    muteButton.title = video.muted ? "소리 켜기" : "소리 끄기";
+    muteButton.setAttribute("aria-label", muteButton.title);
+    muteButton.classList.toggle("unmuted", !video.muted);
+  };
+  updateMuteButton();
+  video.addEventListener("volumechange", updateMuteButton);
+  muteButton?.addEventListener("click", () => {
+    video.muted = !video.muted;
+    if (!video.muted && video.volume === 0) video.volume = 1;
+    updateMuteButton();
   });
 
   fullscreenButton.addEventListener("click", async () => {

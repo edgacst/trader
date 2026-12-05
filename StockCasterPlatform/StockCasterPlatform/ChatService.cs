@@ -12,7 +12,8 @@ public sealed record ChatMessage(
     string DisplayName,
     string Text,
     bool IsAdmin,
-    DateTimeOffset SentAt);
+    DateTimeOffset SentAt,
+    string? PlanBadge = null);
 
 public sealed class ChatService
 {
@@ -42,9 +43,18 @@ public sealed class ChatService
 
     public int OnlineCount => _connections.Values.Select(connection => connection.MemberId).Distinct().Count();
 
+    // 입장해 있는 회원 목록(아이디/닉네임)을 채팅창에 표시하기 위해, 접속 중인
+    // 소켓들을 회원 기준으로 중복 제거해서 표시용 정보만 뽑아낸다.
+    public IReadOnlyList<OnlinePresenceMember> OnlineMembers => _connections.Values
+        .GroupBy(connection => connection.MemberId)
+        .Select(group => group.First())
+        .Select(connection => new OnlinePresenceMember(connection.MemberId, connection.Username, connection.DisplayName))
+        .OrderBy(member => member.DisplayName, StringComparer.OrdinalIgnoreCase)
+        .ToArray();
+
     public async Task HandleSocketAsync(WebSocket socket, Member member, CancellationToken cancellationToken)
     {
-        var connection = new ChatConnection(socket, member.Id);
+        var connection = new ChatConnection(socket, member.Id, member.Username, member.DisplayName);
         Guid connectionId = Guid.NewGuid();
         _connections[connectionId] = connection;
 
@@ -58,6 +68,7 @@ public sealed class ChatService
                 user = MemberStore.ToView(member),
                 messages,
                 onlineCount = OnlineCount,
+                onlineMembers = OnlineMembers,
                 policy = ChatPolicyService.ToPublic(policy)
             }, cancellationToken);
             await BroadcastPresenceAsync(cancellationToken);
@@ -222,6 +233,16 @@ public sealed class ChatService
             }
         }
 
+        // 정회원 구독 플랜(라이트/블루/다이아몬드/프리미엄) 배지는 메시지를 보낸
+        // 시점의 상태를 그대로 저장한다(IsAdmin 플래그와 같은 방식). 나중에 회원의
+        // 플랜이 바뀌거나 만료되어도 이미 보낸 과거 메시지의 배지는 바뀌지 않는다.
+        // 만료된 구독에는 배지를 붙이지 않는다. 운영자가 관리자 화면에서 특정
+        // 플랜 없이 수동으로 프리미엄 등급만 올려준 경우(SubscriptionPlan이
+        // 없는 경우)에는 최상위 등급인 "프리미엄" 배지를 기본으로 붙인다.
+        string? planBadge = MemberTiers.IsPremiumActive(currentMember)
+            ? (currentMember.SubscriptionPlan ?? SubscriptionPlans.Premium.Key)
+            : null;
+
         var messageItem = new ChatMessage(
             Guid.NewGuid(),
             currentMember.Id,
@@ -229,7 +250,8 @@ public sealed class ChatService
             currentMember.DisplayName,
             text,
             currentMember.Role != MemberRoles.Member,
-            DateTimeOffset.Now);
+            DateTimeOffset.Now,
+            planBadge);
 
         await _messageGate.WaitAsync(cancellationToken);
         try
@@ -283,7 +305,7 @@ public sealed class ChatService
     }
 
     private Task BroadcastPresenceAsync(CancellationToken cancellationToken) =>
-        BroadcastAsync(new { type = "presence", onlineCount = OnlineCount }, cancellationToken);
+        BroadcastAsync(new { type = "presence", onlineCount = OnlineCount, onlineMembers = OnlineMembers }, cancellationToken);
 
     private async Task BroadcastAsync(object payload, CancellationToken cancellationToken)
     {
@@ -292,6 +314,7 @@ public sealed class ChatService
     }
 
     private sealed record ChatClientPayload(string? Type, string? Text);
+    public sealed record OnlinePresenceMember(Guid MemberId, string Username, string DisplayName);
     private sealed record ChatRateCheck(bool Allowed, string? Error, int RetryAfterSeconds)
     {
         public static ChatRateCheck Accept() => new(true, null, 0);
@@ -347,13 +370,17 @@ public sealed class ChatService
         private readonly WebSocket _socket;
         private readonly SemaphoreSlim _sendGate = new(1, 1);
 
-        public ChatConnection(WebSocket socket, Guid memberId)
+        public ChatConnection(WebSocket socket, Guid memberId, string username, string displayName)
         {
             _socket = socket;
             MemberId = memberId;
+            Username = username;
+            DisplayName = displayName;
         }
 
         public Guid MemberId { get; }
+        public string Username { get; }
+        public string DisplayName { get; }
 
         public async Task SendAsync(object payload, CancellationToken cancellationToken)
         {

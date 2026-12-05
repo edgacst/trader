@@ -1,3 +1,5 @@
+@import url("https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable.css");
+
 :root {
   --ink: #162033;
   --muted: #748096;
@@ -9,7 +11,9 @@
   --green: #20c986;
   --red: #ff4367;
   color-scheme: light;
-  font-family: "Pretendard", "Noto Sans KR", "Malgun Gothic", "Segoe UI", sans-serif;
+  font-family: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Malgun Gothic", "Segoe UI", sans-serif;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
 }
 
 * { box-sizing: border-box; }
@@ -17,6 +21,7 @@
 body {
   margin: 0;
   min-width: 320px;
+  overflow-x: hidden;
   color: var(--ink);
   background:
     radial-gradient(circle at 8% 0%, rgba(104, 87, 245, .08), transparent 30rem),
@@ -28,6 +33,9 @@ button { cursor: pointer; }
 .hidden { display: none !important; }
 
 .site-header {
+  position: sticky;
+  top: 0;
+  z-index: 50;
   height: 70px;
   padding: 0 clamp(18px, 4vw, 58px);
   display: grid;
@@ -36,6 +44,7 @@ button { cursor: pointer; }
   gap: 22px;
   color: #fff;
   background: linear-gradient(105deg, #171930, #282354 55%, #56326d);
+  box-shadow: 0 4px 14px rgba(12, 16, 31, .16);
 }
 
 .brand {
@@ -98,8 +107,15 @@ button { cursor: pointer; }
 .member-button.signed-in { color: #fff; border-color: rgba(124,246,210,.35); background: rgba(124,246,210,.12); }
 
 .risk-ticker {
+  position: sticky;
+  top: 70px;
+  z-index: 49;
   --ticker-duration: 28s;
   height: 36px;
+  /* 데스크톱 라이브 화면은 body가 flex column이라, 아래쪽 콘텐츠(특히 차트)가
+     화면보다 커지면 flex 알고리즘이 이 티커나 헤더 같은 형제 요소를 억지로
+     찌그러뜨릴 수 있다. flex-shrink:0으로 항상 원래 크기를 지키게 한다. */
+  flex-shrink: 0;
   overflow: hidden;
   color: #ffe4a0;
   background: #101429;
@@ -107,6 +123,7 @@ button { cursor: pointer; }
   font-size: 13px;
   font-weight: 700;
   white-space: nowrap;
+  box-shadow: 0 4px 12px rgba(12, 16, 31, .1);
 }
 
 .ticker-track {
@@ -127,11 +144,58 @@ button { cursor: pointer; }
 }
 
 .page-shell {
-  width: min(1640px, calc(100% - 24px));
+  width: min(1840px, calc(100% - 24px));
   margin: 16px auto 28px;
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 360px;
-  gap: 14px;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 12px;
+}
+
+/* On a desktop viewer, use nearly the entire browser width for the chart.
+   The chat remains visible, but no large unused gutters are reserved. */
+@media (min-width: 961px) {
+  .page-shell {
+    width: calc(100% - 24px);
+    max-width: none;
+    grid-template-columns: minmax(0, 1fr) 300px;
+  }
+}
+
+/* Keep the chart visible in one viewport when the browser has limited
+   vertical space. The side panels remain usable through their own scroll. */
+@media (min-width: 961px) and (max-height: 960px) {
+  .live-page .page-shell {
+    height: calc(100vh - 76px - 36px - 16px);
+    margin-top: 8px;
+    margin-bottom: 8px;
+  }
+  .live-page .content-column { height: 100%; min-height: 0; }
+  .live-page .broadcast-card {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .live-page .broadcast-heading {
+    min-height: 54px;
+    padding: 9px 14px;
+  }
+  .live-page .broadcast-notice {
+    margin: 0 10px 8px;
+    padding: 6px 9px;
+    font-size: 9px;
+  }
+  .live-page .video-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    aspect-ratio: auto !important;
+  }
+  .live-page .broadcast-footer { padding: 8px 14px; }
+  .live-page .info-card { display: none; }
+  .live-page .side-column {
+    min-height: 0;
+    overflow-y: auto;
+  }
 }
 
 body.theater-mode { overflow: hidden; background: #000; }
@@ -144,7 +208,8 @@ body.theater-mode .broadcast-footer,
 body.theater-mode .broadcast-notice,
 body.theater-mode .info-card,
 body.theater-mode .side-column,
-body.theater-mode .site-footer { display: none; }
+body.theater-mode .site-footer,
+body.theater-mode .market-card { display: none; }
 body.theater-mode .page-shell { width: 100vw; height: 100vh; margin: 0; display: block; }
 body.theater-mode .content-column,
 body.theater-mode .broadcast-card { width: 100%; height: 100%; display: block; border: 0; border-radius: 0; background: #000; box-shadow: none; }
@@ -153,14 +218,51 @@ body.theater-mode .broadcast-meta { gap: 0; }
 body.theater-mode .view-mode-button { padding: 10px 14px; color: #fff; border-color: rgba(255,255,255,.28); background: rgba(12,16,27,.78); box-shadow: 0 7px 24px rgba(0,0,0,.22); backdrop-filter: blur(8px); }
 body.theater-mode .video-stage { width: 100vw; height: 100vh; margin: 0; aspect-ratio: auto; border-radius: 0; }
 body.theater-mode .fullscreen-button { right: 16px; bottom: 16px; }
+body.theater-mode .mute-button { right: 60px; bottom: 16px; }
+
+/* 초대형 화면 중에 "차트 보기"가 켜져 있으면(viewing-chart), 방송 영상 대신
+   차트를 꽉 채워 보여준다. 반대로 방송 화면 중에 초대형을 누르면 위의 기본
+   규칙대로 시세 카드는 숨겨진 채 방송만 꽉 채운다. */
+body.theater-mode.viewing-chart .broadcast-card { display: none; }
+body.theater-mode.viewing-chart .market-card {
+  display: block;
+  position: fixed;
+  inset: 0;
+  z-index: 5;
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: #000;
+}
+body.theater-mode.viewing-chart .market-card .panel-heading { display: none; }
+body.theater-mode.viewing-chart .market-tabs { position: fixed; z-index: 8; top: 14px; left: 14px; padding: 0; }
+body.theater-mode.viewing-chart .market-tab { color: #fff; border-color: rgba(255,255,255,.28); background: rgba(12,16,27,.78); backdrop-filter: blur(8px); }
+body.theater-mode.viewing-chart .market-tab.active,
+body.theater-mode.viewing-chart .market-tab:hover { border-color: var(--purple); background: var(--purple); }
+body.theater-mode.viewing-chart .market-widget { position: fixed; inset: 0; height: 100vh; margin: 0; border: 0; border-radius: 0; }
 
 .content-column, .side-column { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
-.broadcast-card, .info-card, .chat-card, .schedule-card {
+/* .content-column/.side-column are flex columns at every width (not just desktop),
+   so .broadcast-card 등은 항상 flex item이다. flex item의 기본 min-width는
+   auto인데, 이건 "0"이 아니라 "내용물의 최소 폭(min-content)" — 부모(카드)가
+   아무리 좁아져도 그 밑으로는 안 줄어든다. 모바일 폭에서 방송 영상(.video-stage)이
+   카드 폭을 넘어 화면 밖으로 삐져나가던 원인이 이거였다(overflow-x:hidden이
+   body에 걸려 있어 스크롤은 안 생기고 그냥 오른쪽이 잘려 보인 것). min-width:0을
+   명시해 flex item이 부모 폭만큼 정상적으로 줄어들게 한다. */
+.broadcast-card, .info-card, .chat-card, .schedule-card, .market-card {
+  min-width: 0;
   border: 1px solid var(--line);
   border-radius: 16px;
   background: var(--surface);
   box-shadow: 0 10px 28px rgba(22, 32, 51, .055);
 }
+
+/* 헤더의 "차트 보기" 메뉴로 스크롤/이동해서 들어왔을 때 고정(sticky)인 건
+   헤더(76px, 좁은 화면 66px)뿐이다 — 공지 티커는 position:relative라 스크롤되면
+   같이 밀려 올라가므로 그만큼은 예약할 필요가 없다. 여유값을 너무 크게 두면
+   반대로 헤더 아래 빈 틈에 바로 위 카드(방송 카드) 꼬리가 끼어 보이므로,
+   헤더 높이 + 카드 사이 여백(16px) 정도로만 맞춘다. */
+.market-card { scroll-margin-top: 84px; }
 
 .broadcast-heading {
   min-height: 80px;
@@ -175,7 +277,7 @@ body.theater-mode .fullscreen-button { right: 16px; bottom: 16px; }
 h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 .broadcast-meta { display: flex; align-items: center; gap: 12px; }
 .view-mode-button { padding: 7px 10px; border: 1px solid #ddd8ff; border-radius: 8px; color: #5f52dc; background: #f4f2ff; font-size: 9px; font-weight: 800; }
-.view-mode-button:hover { color: #fff; border-color: var(--purple); background: var(--purple); }
+.view-mode-button:hover, .view-mode-button.active { color: #fff; border-color: var(--purple); background: var(--purple); }
 
 .status-badge {
   display: inline-flex;
@@ -199,7 +301,8 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 
 .video-stage {
   position: relative;
-  margin: 0 14px;
+  margin: 0 10px;
+  max-width: calc(100% - 20px);
   aspect-ratio: 16 / 9;
   overflow: hidden;
   border-radius: 12px;
@@ -260,6 +363,9 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 .fullscreen-button { position: absolute; z-index: 3; right: 14px; bottom: 14px; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.2); border-radius: 9px; color: #fff; background: rgba(12,16,27,.72); font-size: 18px; line-height: 1; opacity: .82; }
 .fullscreen-button:hover { opacity: 1; background: rgba(104,87,245,.9); }
+.mute-button { position: absolute; z-index: 3; right: 58px; bottom: 14px; width: 36px; height: 36px; display: grid; place-items: center; border: 1px solid rgba(255,255,255,.2); border-radius: 9px; color: #fff; background: rgba(12,16,27,.72); font-size: 16px; line-height: 1; opacity: .82; }
+.mute-button:hover { opacity: 1; background: rgba(104,87,245,.9); }
+.mute-button.unmuted { border-color: rgba(124,246,210,.45); background: rgba(124,246,210,.16); }
 .video-stage:fullscreen { width: 100vw; height: 100vh; margin: 0; border-radius: 0; background: #000; }
 
 .broadcast-footer { min-height: 78px; padding: 14px 20px; display: flex; align-items: center; gap: 12px; }
@@ -295,21 +401,29 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 .chat-bubbles i:last-child { right: 0; bottom: 0; background: #ffe5f1; transform: scaleX(-1); }
 .chat-live { position: relative; flex: 1; min-height: 0; }
 .chat-messages { height: 100%; padding: 6px 16px; overflow-y: auto; overscroll-behavior: contain; }
-.chat-message { padding: 8px 1px 7px; }
+.chat-message { padding: 5px 1px 4px; }
 .chat-message-meta { display: flex; align-items: center; gap: 8px; }
 .chat-message-meta strong { color: #111; font-size: 11.5px; }
 .chat-message-meta time { color: #98a1b1; font-size: 9px; }
-.chat-message p { width: 100%; max-width: none; margin: 3px 0 0; padding: 0; border-radius: 0; color: #111; background: transparent; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.chat-message p { width: 100%; max-width: none; margin: 2px 0 0; padding: 0; border-radius: 0; color: #111; background: transparent; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
 .chat-message.mine .chat-message-meta { justify-content: flex-start; }
 .chat-message.mine p,
 .chat-message.admin p,
 .chat-message.admin.mine p { margin-left: 0; border-radius: 0; color: #111; background: transparent; }
 .chat-message.admin .chat-message-meta strong { color: #6656e8; }
+.chat-plan-badge { padding: 1.5px 6px; border-radius: 999px; font-size: 8px; font-weight: 800; white-space: nowrap; }
+.chat-plan-badge.light { color: #6b7690; background: #eef0f5; }
+.chat-plan-badge.blue { color: #2f6fed; background: #e6efff; }
+.chat-plan-badge.diamond { color: #0c8fa8; background: #e0f7fb; }
+.chat-plan-badge.premium { color: #8a5a00; background: linear-gradient(120deg, #ffe9b0, #ffd27a); }
 .chat-notice { position: absolute; right: 10px; bottom: 9px; left: 10px; padding: 8px 10px; border-radius: 8px; color: #335f50; background: #e7f8f1; font-size: 9px; text-align: center; box-shadow: 0 7px 20px rgba(22,32,51,.1); }
 .chat-notice.error { color: #a12d48; background: #ffe9ef; }
 .chat-pinned-notice { margin: 10px 12px 0; padding: 9px 10px; display: flex; align-items: flex-start; gap: 7px; border: 1px solid #e4dcff; border-radius: 9px; color: #51489e; background: #f6f3ff; font-size: 9px; line-height: 1.5; }
 .chat-pinned-notice b { flex: 0 0 auto; color: #6a59d7; font-size: 8px; }
 .chat-pinned-notice span { overflow-wrap: anywhere; }
+.chat-online-list { margin: 9px 12px 0; padding: 7px 9px; display: flex; flex-wrap: wrap; gap: 5px; border: 1px solid var(--line); border-radius: 9px; background: #f7f8fa; }
+.chat-online-pill { padding: 3px 8px; border-radius: 999px; color: #51489e; background: #eeeaff; font-size: 8px; font-weight: 700; white-space: nowrap; }
+.chat-online-pill.mine { color: #fff; background: var(--purple); }
 .chat-input-preview { padding: 10px 12px; display: grid; grid-template-columns: 1fr 58px; gap: 7px; border-top: 1px solid var(--line); }
 .chat-input-preview input { min-width: 0; height: 38px; padding: 0 11px; border: 1px solid #dfe4ec; border-radius: 8px; background: #f7f8fa; font-size: 11px; }
 .chat-input-preview input:focus { outline: 2px solid rgba(104,87,245,.17); border-color: var(--purple); }
@@ -326,6 +440,12 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 .schedule-item strong, .schedule-item span { display: block; }
 .schedule-item strong { font-size: 11px; }
 .schedule-item span { margin-top: 4px; color: var(--muted); font-size: 9px; }
+
+.market-tabs { display: flex; flex-wrap: wrap; gap: 8px; padding: 13px 17px 0; }
+.market-tab { padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; color: var(--muted); background: #f7f8fb; font-size: 10px; font-weight: 800; }
+.market-tab:hover { color: #5f52dc; border-color: #ddd8ff; }
+.market-tab.active { color: #fff; border-color: var(--purple); background: var(--purple); }
+.market-widget { height: 620px; margin: 13px 17px 17px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
 
 .site-footer { min-height: 52px; padding: 0 max(20px, calc((100% - 1400px) / 2)); display: flex; align-items: center; justify-content: space-between; gap: 20px; color: #8993a4; font-size: 9px; }
 
@@ -367,6 +487,7 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 
 @media (max-width: 620px) {
   .site-header { height: 62px; padding: 0 14px; }
+  .risk-ticker { top: 62px; }
   .brand strong { font-size: 16px; }
   .member-button { display: none; }
   .page-shell { width: calc(100% - 20px); margin-top: 12px; }
@@ -490,19 +611,30 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 .admin-stats span { display: block; margin-bottom: 7px; color: var(--muted); font-size: 9px; }
 .admin-stats strong { font-size: 21px; }
 .admin-stats i { margin-left: 3px; color: #8c96a7; font-size: 9px; font-style: normal; }
-.admin-grid { display: grid; grid-template-columns: .9fr 1.1fr; gap: 16px; }
+.admin-grid { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.admin-tabs { margin-bottom: 16px; padding-bottom: 2px; display: flex; flex-wrap: nowrap; gap: 6px; overflow-x: auto; }
+.admin-tab-button { flex: 0 0 auto; padding: 9px 14px; border: 1px solid var(--line); border-radius: 999px; color: #505c70; background: #fff; font-size: 11px; font-weight: 700; white-space: nowrap; cursor: pointer; transition: background .15s, color .15s, border-color .15s; }
+.admin-tab-button:hover { border-color: var(--purple); color: var(--purple); }
+.admin-tab-button.active { color: #fff; border-color: var(--purple); background: var(--purple); }
 .admin-card { min-width: 0; padding: 18px; border: 1px solid var(--line); border-radius: 15px; background: #fff; box-shadow: 0 10px 28px rgba(22,32,51,.05); }
 .console-heading > div > span { display: block; margin-top: 4px; color: var(--muted); font-size: 8.5px; }
 .member-list, .admin-message-list { max-height: 535px; overflow-y: auto; }
+.member-pagination { margin-top: 12px; padding-top: 12px; display: flex; align-items: center; justify-content: center; gap: 12px; border-top: 1px solid #edf0f4; }
+.member-pagination span { color: var(--muted); font-size: 10px; }
+.member-pagination button:disabled { opacity: .4; cursor: not-allowed; }
 .member-row { padding: 11px 4px; display: flex; align-items: center; gap: 10px; border-bottom: 1px solid #edf0f4; }
 .member-avatar { width: 36px; height: 36px; display: grid; place-items: center; flex: 0 0 auto; border-radius: 11px; color: #fff; background: linear-gradient(135deg, #7364f1, #cf4bb4); font-size: 10px; font-weight: 900; }
 .member-copy { min-width: 0; flex: 1; }
 .member-copy strong, .member-copy span { display: block; }
 .member-copy strong { font-size: 10px; }
-.member-copy strong i { padding: 2px 5px; border-radius: 5px; color: #765bd2; background: #eeeaff; font-size: 7px; font-style: normal; }
+.member-copy strong i { padding: 2px 5px; border-radius: 5px; color: #765bd2; background: #eeeaff; font-size: 7px; font-style: normal; white-space: nowrap; }
 .member-copy span { margin-top: 4px; overflow: hidden; color: var(--muted); font-size: 8px; text-overflow: ellipsis; white-space: nowrap; }
 .moderation-button, .delete-message-button { padding: 6px 8px; border: 1px solid #eed3dc; border-radius: 7px; color: #b33150; background: #fff7f9; font-size: 8px; font-weight: 800; }
 .moderation-button.muted { color: #087a59; border-color: #ccecdf; background: #f0fbf7; }
+.moderation-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; flex-wrap: wrap; }
+.moderation-button.confirm { color: #087a59; border-color: #ccecdf; background: #f0fbf7; }
+.moderation-row.confirmed strong, .moderation-row.completed strong { color: #087a59; }
+.moderation-row.rejected strong { color: #929baa; }
 .member-actions { display: flex; align-items: center; justify-content: flex-end; gap: 5px; flex-wrap: wrap; }
 .tier-select, .mute-duration-select { height: 29px; padding: 0 7px; border: 1px solid #d9d4ff; border-radius: 7px; color: #5949c7; background: #f7f5ff; font-size: 8px; font-weight: 800; }
 .mute-duration-select { color: #8a4a17; border-color: #f0d9c6; background: #fff8f2; }
@@ -566,9 +698,13 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 .replay-play-icon { position: absolute; top: 50%; left: 50%; width: 31px; height: 31px; display: grid; place-items: center; border-radius: 50%; color: #655bf5; background: rgba(255,255,255,.94); font-size: 10px; transform: translate(-50%, -50%); box-shadow: 0 5px 13px rgba(0,0,0,.2); }
 .replay-thumbnail time { position: absolute; right: 6px; bottom: 6px; padding: 3px 5px; border-radius: 5px; color: #fff; background: rgba(8,11,20,.78); font-size: 7px; font-weight: 800; }
 .replay-copy { padding: 9px 10px 11px; }
-.replay-copy strong, .replay-copy span { display: block; }
-.replay-copy strong { overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
-.replay-copy span { margin-top: 5px; overflow: hidden; color: var(--muted); font-size: 7.5px; text-overflow: ellipsis; white-space: nowrap; }
+.replay-copy strong { display: block; overflow: hidden; font-size: 10px; text-overflow: ellipsis; white-space: nowrap; }
+/* 날짜와 조회수를 한 줄에 놓고, 조회수는 오른쪽 끝에 고정한다. 날짜 span은
+   flex 아이템이라 min-width: 0을 주지 않으면 콘텐츠 크기만큼 넓어져서
+   줄어들지 않는 문제가 있어 명시적으로 지정한다. */
+.replay-meta-row { margin-top: 5px; display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.replay-date { display: block; min-width: 0; overflow: hidden; color: var(--muted); font-size: 7.5px; text-overflow: ellipsis; white-space: nowrap; }
+.replay-view-count { display: block; flex: 0 0 auto; color: var(--muted); font-size: 7.5px; white-space: nowrap; }
 .replay-empty { min-height: 430px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px dashed #d9dfea; border-radius: 17px; color: var(--ink); background: rgba(255,255,255,.65); text-align: center; }
 .replay-empty h2 { margin: 17px 0 7px; font-size: 17px; }
 .replay-empty p { margin: 0; color: var(--muted); font-size: 10px; }
@@ -578,24 +714,53 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 .replay-player-heading h2 { margin: 4px 0 0; font-size: 17px; }
 .replay-player-heading p { margin: 5px 0 0; color: var(--muted); font-size: 9px; }
 .modal-close.static { position: static; flex: 0 0 auto; }
-#replayVideo { width: 100%; max-height: calc(94vh - 100px); display: block; border-radius: 11px; background: #080b12; }
+#replayVideo, #eduVideo { width: 100%; max-height: calc(94vh - 100px); display: block; border-radius: 11px; background: #080b12; }
 .player-error { margin-top: 10px; padding: 10px; border-radius: 8px; color: #a92847; background: #ffe9ef; font-size: 9px; text-align: center; }
 .register-guide { margin-top: 13px; display: block; color: #6b5ce2; font-size: 9px; text-align: center; }
+.replay-player-description { margin: 10px 2px 0; color: var(--muted); font-size: 10px; line-height: 1.6; white-space: pre-wrap; }
 
 /* Replay administration */
 .admin-stats.five { grid-template-columns: repeat(5, 1fr); }
 .admin-stats.six { grid-template-columns: repeat(6, 1fr); }
+.admin-stats.seven { grid-template-columns: repeat(7, 1fr); }
 .admin-replay-card { margin-top: 16px; }
 .admin-replay-list { display: grid; gap: 9px; }
 .admin-replay-row { padding: 11px; display: grid; grid-template-columns: 96px minmax(0, 1fr) auto; align-items: center; gap: 12px; border: 1px solid #edf0f4; border-radius: 11px; background: #fafbfc; }
 .admin-replay-row img { width: 96px; aspect-ratio: 16 / 9; display: block; border-radius: 7px; object-fit: cover; background: #171930; }
 .admin-replay-fields { min-width: 0; }
 .admin-replay-fields input { width: 100%; height: 34px; padding: 0 9px; border: 1px solid #dce2eb; border-radius: 7px; background: #fff; font-size: 10px; font-weight: 700; }
+.admin-replay-fields input + input { margin-top: 6px; font-weight: 500; }
 .admin-replay-fields span { display: block; margin-top: 5px; color: var(--muted); font-size: 8px; }
 .admin-replay-actions { display: flex; align-items: center; gap: 6px; }
 .publish-toggle { display: flex; align-items: center; gap: 5px; color: #4f5b6e; font-size: 8px; font-weight: 800; }
 .replay-save-button { padding: 7px 9px; border: 0; border-radius: 7px; color: #fff; background: var(--purple); font-size: 8px; font-weight: 800; }
 .admin-preview-link { padding: 6px 9px; text-decoration: none; }
+.admin-replay-heading-actions { display: flex; align-items: center; gap: 7px; }
+.admin-education-card { margin-top: 16px; }
+.edu-upload-form { margin-bottom: 12px; display: grid; grid-template-columns: 1fr 1fr; gap: 9px 12px; }
+.edu-upload-form label > span, .edu-upload-form .edu-upload-description > span, .edu-upload-form .edu-upload-title > span { display: block; margin-bottom: 6px; color: #536075; font-size: 8px; font-weight: 800; }
+.edu-upload-form input[type="text"], .edu-upload-form input:not([type]), .edu-upload-form textarea { width: 100%; padding: 8px 10px; border: 1px solid #dce2eb; border-radius: 8px; color: #273248; background: #fbfcfe; font: inherit; font-size: 10px; outline: none; resize: vertical; }
+.edu-upload-form input[type="file"] { width: 100%; padding: 7px 8px; border: 1px dashed #cfd6e2; border-radius: 8px; background: #fbfcfe; font-size: 9px; }
+.edu-upload-description { grid-column: 1 / -1; }
+.edu-upload-file { grid-column: 1 / -1; }
+.edu-upload-actions { grid-column: 1 / -1; display: flex; align-items: center; justify-content: flex-end; gap: 10px; }
+.edu-upload-actions .form-error { margin: 0; flex: 1 1 auto; }
+.edu-upload-progress { color: var(--muted); font-size: 9px; font-weight: 700; }
+
+/* 글자 색상·크기를 지정할 수 있는 서식 입력창(교육 영상 설명 등에서 공용으로 사용) */
+.rich-text-field { width: 100%; }
+.rich-text-toolbar { display: flex; align-items: center; gap: 6px; margin-bottom: 5px; flex-wrap: wrap; }
+.rich-text-toolbar .rt-color { width: 26px; height: 26px; padding: 0; border: 1px solid #dce2eb; border-radius: 6px; background: #fff; cursor: pointer; }
+.rich-text-toolbar .rt-size { height: 26px; padding: 0 6px; border: 1px solid #dce2eb; border-radius: 6px; background: #fff; color: #536075; font-size: 9px; font-weight: 700; }
+.rich-text-toolbar .rt-hint { color: var(--muted); font-size: 8px; font-weight: 500; }
+.rich-text-editor { width: 100%; min-height: 56px; max-height: 180px; overflow-y: auto; padding: 8px 10px; border: 1px solid #dce2eb; border-radius: 8px; color: #273248; background: #fbfcfe; font-size: 10px; line-height: 1.55; outline: none; }
+.rich-text-editor:focus { border-color: var(--purple); }
+.rich-text-editor:empty::before { content: attr(data-placeholder); color: #9aa4b5; }
+.rich-text-editor-singleline { min-height: 0; height: 34px; overflow: hidden; white-space: nowrap; display: flex; align-items: center; }
+.admin-replay-fields .rich-text-field { margin-top: 6px; }
+.admin-replay-fields .rich-text-field:first-child { margin-top: 0; }
+.admin-replay-fields .rich-text-editor { min-height: 44px; font-size: 10px; font-weight: 500; }
+.admin-replay-fields .rich-text-editor-singleline { height: 34px; font-weight: 700; }
 @media (max-width: 1200px) {
   .replay-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
@@ -606,6 +771,7 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
   .admin-stats { grid-template-columns: 1fr 1fr; }
   .admin-stats.five { grid-template-columns: 1fr 1fr; }
   .admin-stats.six { grid-template-columns: 1fr 1fr; }
+  .admin-stats.seven { grid-template-columns: 1fr 1fr; }
   .admin-grid { grid-template-columns: 1fr; }
   .chat-policy-form { grid-template-columns: 1fr; }
   .ticker-admin-form { grid-template-columns: 1fr; }
@@ -642,6 +808,13 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 .legal-card h2 { margin: 24px 0 7px; font-size: 15px; }
 .legal-card p { color: #536075; font-size: 11px; line-height: 1.8; }
 .legal-card .brand { text-decoration: none; }
+.legal-card ul { margin: 0 0 10px; padding-left: 18px; color: #536075; font-size: 11px; line-height: 1.8; }
+.legal-card ul li { margin-bottom: 4px; }
+.legal-card a { color: #5d50ca; font-weight: 700; }
+.legal-note { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--line); color: #98a1b0 !important; font-size: 9.5px !important; }
+.footer-legal-links { display: flex; gap: 10px; flex-wrap: wrap; }
+.footer-legal-links a { color: inherit; text-decoration: none; }
+.footer-legal-links a:hover { text-decoration: underline; }
 .role-select { height: 29px; padding: 0 7px; border: 1px solid #d9d4ff; border-radius: 7px; color: #5949c7; background: #f7f5ff; font-size: 8px; font-weight: 800; }
 .moderation-card { margin-top: 16px; }
 .moderation-list, .activity-log-list { max-height: 360px; overflow-y: auto; }
@@ -653,7 +826,7 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
 .activity-log-row { padding: 9px 4px; display: grid; grid-template-columns: 110px minmax(0, 1fr) auto; gap: 9px; border-bottom: 1px solid #edf0f4; font-size: 9px; }
 .activity-log-row span { color: #536075; }
 .activity-log-row time { color: #98a1b0; font-size: 8px; }
-.chat-report-button { margin-top: 5px; padding: 0; border: 0; color: #a27883; background: transparent; font-size: 8px; cursor: pointer; }
+.chat-report-button { margin-left: auto; padding: 0; border: 0; color: #a27883; background: transparent; font-size: 8px; cursor: pointer; }
 .chat-report-button:hover { color: #b33150; text-decoration: underline; }
 
 @media (max-width: 640px) {
@@ -663,10 +836,11 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
   .page-shell { width: min(100% - 20px, 680px); margin: 14px auto; grid-template-columns: 1fr; }
   .side-column { order: 2; }
   .content-column { min-width: 0; }
-  .broadcast-card, .info-card, .chat-card, .schedule-card { border-radius: 13px; }
+  .broadcast-card, .info-card, .chat-card, .schedule-card, .market-card { border-radius: 13px; }
   .broadcast-heading { align-items: flex-start; flex-direction: column; gap: 10px; }
   .broadcast-meta { width: 100%; flex-wrap: wrap; }
   .video-stage { min-height: 53vw; }
+  .market-widget { height: 420px; margin: 12px; }
   .chat-messages { min-height: 250px; max-height: 52vh; }
   .auth-modal { width: min(100% - 20px, 430px); padding: 22px; }
   .auth-page, .legal-page { padding: 12px; }
@@ -680,3 +854,264 @@ h1 { margin: 0; font-size: 20px; letter-spacing: -.7px; }
   .activity-log-row { grid-template-columns: 1fr; gap: 3px; }
   .member-actions { justify-content: flex-start; }
 }
+
+/* Admin console readability */
+.admin-body .eyebrow { font-size: 11px; }
+.admin-body .brand small { font-size: 9px; }
+.admin-body .viewer-link { font-size: 11px; }
+.admin-body .admin-login-card h1 { font-size: 27px; }
+.admin-body .admin-login-card > p { font-size: 13px; line-height: 1.7; }
+.admin-body .auth-form label span { font-size: 11px; }
+.admin-body .auth-form input { font-size: 13px; }
+.admin-body .primary-button, .admin-body .secondary-button, .admin-body .admin-link { font-size: 13px; }
+.admin-body .form-error { font-size: 11px; }
+.admin-body .admin-hero h1 { font-size: 28px; }
+.admin-body .admin-hero p { font-size: 13px; line-height: 1.6; }
+.admin-body .admin-identity { font-size: 12px; }
+.admin-body .small-refresh { font-size: 11px; }
+.admin-body .admin-stats span { font-size: 11px; }
+.admin-body .admin-stats strong { font-size: 23px; }
+.admin-body .admin-stats i { font-size: 11px; }
+.admin-body .console-heading h2 { font-size: 17px; }
+.admin-body .console-heading > div > span,
+.admin-body .console-heading > span { font-size: 11px; line-height: 1.5; }
+.admin-body .member-copy strong { font-size: 12px; }
+.admin-body .member-copy strong i { font-size: 9px; }
+.admin-body .member-copy span { font-size: 10px; }
+.admin-body .moderation-button,
+.admin-body .delete-message-button,
+.admin-body .member-delete-button { font-size: 10px; }
+.admin-body .tier-select,
+.admin-body .role-select,
+.admin-body .mute-duration-select { height: 33px; font-size: 10px; }
+.admin-body .ticker-admin-form label > span,
+.admin-body .chat-policy-form label > span,
+.admin-body .security-panel label > span { font-size: 10px; }
+.admin-body .ticker-admin-form input { height: 40px; font-size: 12px; }
+.admin-body .ticker-admin-form .replay-save-button { height: 40px; }
+.admin-body .ticker-admin-item p { font-size: 12px; line-height: 1.6; }
+.admin-body .ticker-admin-item time { font-size: 9px; }
+.admin-body .chat-policy-form textarea,
+.admin-body .chat-policy-form select { font-size: 11px; }
+.admin-body .chat-policy-form textarea { min-height: 78px; line-height: 1.6; }
+.admin-body .chat-policy-form select { height: 42px; }
+.admin-body .policy-protection-note { font-size: 10px; }
+.admin-body .chat-policy-actions .replay-save-button { font-size: 11px; }
+.admin-body .security-panel-title strong { font-size: 12px; }
+.admin-body .security-panel-title span { font-size: 10px; }
+.admin-body .security-panel label input,
+.admin-body .secret-field input { height: 39px; font-size: 11px; }
+.admin-body .secret-field button,
+.admin-body .rotate-key-button { font-size: 10px; }
+.admin-body .security-help { font-size: 10px; line-height: 1.65; }
+.admin-body .admin-message-meta strong { font-size: 11px; }
+.admin-body .admin-message-meta time { font-size: 9px; }
+.admin-body .admin-message-row p { font-size: 11px; line-height: 1.55; }
+.admin-body .admin-empty { font-size: 12px; }
+.admin-body .admin-replay-fields input { height: 38px; font-size: 12px; }
+.admin-body .admin-replay-fields span { font-size: 10px; }
+.admin-body .rich-text-editor { font-size: 12px; min-height: 52px; }
+.admin-body .rich-text-editor-singleline { height: 38px; }
+.admin-body .rich-text-toolbar .rt-color,
+.admin-body .rich-text-toolbar .rt-size { height: 30px; }
+.admin-body .rich-text-toolbar .rt-hint { font-size: 9px; }
+.admin-body .publish-toggle,
+.admin-body .replay-save-button { font-size: 10px; }
+.admin-body .moderation-row strong { font-size: 12px; }
+.admin-body .moderation-row p { font-size: 11px; line-height: 1.55; }
+.admin-body .moderation-row time { font-size: 9px; }
+.admin-body .activity-log-row { font-size: 11px; }
+.admin-body .activity-log-row time { font-size: 9px; }
+.admin-body .chat-report-button { font-size: 10px; }
+
+/* Shared site body-copy readability (headings keep their existing scale) */
+.site-header .brand small { font-size: 10px; }
+.site-header .top-nav a,
+.site-header .disabled-link { font-size: 13px; }
+.site-header .member-button,
+.site-header .viewer-link { font-size: 13px; }
+.eyebrow { font-size: 12px; }
+.view-mode-button { font-size: 11px; }
+.status-badge { font-size: 12px; }
+.viewer-count { font-size: 13px; }
+.broadcast-notice { font-size: 13px; line-height: 1.65; }
+.broadcast-notice b { font-size: 10px; }
+.video-overlay p { font-size: 13px; line-height: 1.65; }
+.host-copy strong { font-size: 14px; }
+.host-copy span { font-size: 12px; }
+.follow-button { font-size: 12px; }
+.info-grid span { font-size: 11px; }
+.info-grid strong { font-size: 13px; }
+.info-card p { font-size: 13px; line-height: 1.7; }
+.panel-heading span { font-size: 11px; }
+.chat-empty strong { font-size: 14px; }
+.chat-empty p { font-size: 13px; line-height: 1.7; }
+.chat-login-button { font-size: 12px; }
+.chat-message-meta strong { font-size: 12px; }
+.chat-message-meta time { font-size: 10px; }
+.chat-plan-badge { font-size: 9px; padding: 1.5px 6px; }
+.chat-message p { font-size: 13.5px; line-height: 1.4; }
+.chat-notice { font-size: 11px; }
+.chat-pinned-notice { font-size: 11px; line-height: 1.6; }
+.chat-pinned-notice b { font-size: 10px; }
+.chat-online-pill { font-size: 10px; }
+.chat-input-preview input { font-size: 13px; }
+.chat-input-preview button { font-size: 12px; }
+.chat-policy { font-size: 10px; }
+.schedule-item time { font-size: 11px; }
+.schedule-item strong { font-size: 13px; }
+.schedule-item span { font-size: 11px; }
+.site-footer { font-size: 11px; }
+
+/* Desktop live viewer: keep the page itself inside the viewport.
+   The chart/video gets the flexible space, while the side column can
+   scroll independently when the browser height is small. */
+@media (min-width: 961px) {
+  html.live-document { overflow: hidden; }
+  body.live-page {
+    height: 100vh;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+  .live-page .page-shell {
+    flex: 1 1 auto;
+    min-height: 0;
+    height: auto;
+    margin: 8px 12px;
+    overflow: hidden;
+  }
+  .live-page .content-column,
+  .live-page .side-column {
+    min-height: 0;
+  }
+  .live-page .content-column { overflow: hidden; }
+  .live-page .broadcast-card {
+    height: 100%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+  }
+  .live-page .broadcast-heading,
+  .live-page .broadcast-notice,
+  .live-page .broadcast-footer { flex: 0 0 auto; }
+  .live-page .video-stage {
+    flex: 1 1 auto;
+    min-height: 0;
+    aspect-ratio: auto;
+  }
+  .live-page .info-card { display: none; }
+  .live-page .side-column { overflow-y: auto; }
+  .live-page .site-footer {
+    flex: 0 0 34px;
+    min-height: 34px;
+    padding-block: 0;
+  }
+}
+
+/* 넓은 화면(데스크톱)에서는 방송 영상이 한 화면(100vh)에 딱 맞도록 위 블록에서
+   content-column을 overflow:hidden + broadcast-card height:100%로 고정해둔다.
+   문제는 "차트 보기"를 눌러 market-card가 그 아래에 나타날 때도 이 고정 규칙이
+   그대로 적용된다는 것 — broadcast-card가 여전히 "100%"를 차지하려 하고
+   market-card(차트+지표, 실제로는 700px 이상)는 그보다 훨씬 큰데도 억지로
+   같은 박스 안에 우겨넣으려다 보니, flexbox가 broadcast-card를 거의 0px로
+   찌그러뜨리면서도 그 안의 방송 알림 버튼 같은 자식 요소들은 원래 크기로
+   삐져나와 그려진다. 그 삐져나온 부분이 차트 패널 바로 위에 겹쳐 보이던
+   원인이다.
+
+   처음엔 body 전체를 스크롤되게 풀어보려 했지만, 그러면 sticky인 헤더가
+   body/html에 남아있는 다른 overflow:hidden과 충돌해서 헤더가 아예 스크롤을
+   따라가지 못하고 사라져버렸다. 더 안전한 방법: 헤더·티커는 애초에
+   content-column 바깥에 있는 형제 요소이므로 건드리지 않고, content-column
+   "안에서만" 스크롤되게(overflow-y:auto) 바꾼다. 그러면 헤더는 원래부터
+   스크롤 영역 밖이라 아무 문제 없이 고정된 채로 있고, broadcast-card는
+   자기 원래 크기(16:9 영상 비율)만큼만 차지한 뒤 market-card가 그 아래
+   정상적으로 이어지며, 내용이 넘치면 그 박스 안에서만 스크롤된다. */
+@media (min-width: 961px) {
+  .live-page.viewing-chart:not(.theater-mode) .content-column {
+    overflow-y: auto;
+  }
+  /* 방송 카드를 억지로 조그맣게 우겨넣는 대신, 극장 모드와 같은 방식으로
+     차트를 보는 동안엔 방송 카드를 아예 숨긴다 — 어중간하게 잘린 카드가
+     차트 위에 떠 보이는 것보다, 차트 하나만 깔끔하게 보이는 쪽이 낫다. */
+  .live-page.viewing-chart:not(.theater-mode) .broadcast-card {
+    display: none;
+  }
+}
+
+/* Compact the desktop live chrome so the broadcast gets more vertical space. */
+@media (min-width: 961px) {
+  /* 헤더·티커는 메인페이지와 완전히 같은 크기(76px/36px)를 쓴다 — 더는 여기서
+     줄이지 않는다. 라이브 화면 전용 flex 레이아웃에서 찌그러지는 것만 막는다. */
+  .live-page .site-header,
+  .live-page .risk-ticker { flex-shrink: 0; }
+  .live-page .page-shell { margin-top: 5px; margin-bottom: 4px; }
+  .live-page .broadcast-heading {
+    min-height: 46px;
+    padding: 6px 13px;
+  }
+  .live-page .eyebrow { margin-bottom: 2px; font-size: 10px; }
+  .live-page .broadcast-heading h1 { font-size: 18px; }
+  .live-page .broadcast-meta { gap: 8px; }
+  .live-page .view-mode-button,
+  .live-page .status-badge { padding-block: 5px; }
+  .live-page .broadcast-notice {
+    margin: 0 9px 5px;
+    padding: 4px 8px;
+    font-size: 11px;
+    line-height: 1.35;
+  }
+  .live-page .broadcast-notice b { font-size: 9px; }
+  .live-page .broadcast-footer {
+    min-height: 56px;
+    padding: 8px 14px;
+  }
+  .live-page .host-avatar { width: 34px; height: 34px; font-size: 10px; }
+  .live-page .host-copy strong { font-size: 12px; }
+  .live-page .host-copy span { margin-top: 2px; font-size: 10px; }
+  .live-page .follow-button { padding: 6px 10px; font-size: 10px; }
+}
+
+/* Studio and broadcast operation copy */
+.studio-body .studio-hero p { font-size: 13px; }
+.studio-body:not(.admin-body) .console-heading > div > span { font-size: 11px; }
+.studio-body .broadcast-info-form label > span { font-size: 11px; }
+.studio-body .broadcast-info-form input,
+.studio-body .broadcast-info-form textarea { font-size: 12px; }
+.studio-body .connection-field > span { font-size: 12px; }
+.studio-body .connection-field button { font-size: 12px; }
+.studio-body .local-warning { font-size: 12px; line-height: 1.6; }
+.studio-body .state-display span { font-size: 11px; }
+.studio-body .studio-alert { font-size: 11px; line-height: 1.6; }
+.studio-body .stream-health { font-size: 9px !important; }
+.studio-body .server-details dt { font-size: 11px; }
+.studio-body .server-details dd { font-size: 12px; }
+.studio-body .setup-steps strong { font-size: 12px; }
+.studio-body .setup-steps span { font-size: 11px; }
+.studio-body .copy-toast { font-size: 12px; }
+
+/* Replay archive and account/legal copy */
+.replay-hero p { font-size: 13px; }
+.archive-count { font-size: 11px; }
+.replay-thumbnail time { font-size: 9px; }
+.replay-copy strong { font-size: 12px; }
+.replay-date, .replay-view-count { font-size: 10px; }
+.replay-empty p { font-size: 13px; }
+.replay-empty a { font-size: 11px; }
+.replay-player-heading p { font-size: 11px; }
+.player-error { font-size: 11px; }
+.register-guide { font-size: 11px; }
+.replay-player-description { font-size: 12px; }
+.auth-description { font-size: 13px; line-height: 1.6; }
+.auth-tabs button { font-size: 12px; }
+.account-panel > p { font-size: 12px; }
+.account-tier { font-size: 10px; }
+.access-notice { font-size: 11px; line-height: 1.65; }
+.auth-help-link,
+.consent-check,
+.text-danger-button { font-size: 11px; }
+.auth-page-card > p,
+.legal-updated { font-size: 12px; line-height: 1.8; }
+.auth-back-link { font-size: 12px; }
+.legal-card p { font-size: 13px; line-height: 1.9; }

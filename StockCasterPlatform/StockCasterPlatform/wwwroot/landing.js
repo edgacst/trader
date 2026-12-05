@@ -10,6 +10,7 @@
     registerForm: document.getElementById("registerForm"),
     logoutButton: document.getElementById("logoutButton"),
     resendVerificationButton: document.getElementById("resendVerificationButton"),
+    changePasswordButton: document.getElementById("changePasswordButton"),
     withdrawButton: document.getElementById("withdrawButton"),
     accountTier: document.getElementById("accountTier"),
     adminLink: document.getElementById("adminLink"),
@@ -64,12 +65,12 @@
     document.getElementById("accountName").textContent = currentUser.displayName;
     document.getElementById("accountUsername").textContent = `@${currentUser.username}`;
     document.getElementById("accountAvatar").textContent = currentUser.displayName.slice(0, 2).toUpperCase();
-    elements.accountTier.textContent = currentUser.roleLabel
-      ? `${currentUser.roleLabel} · ${currentUser.emailVerified ? "이메일 인증 완료" : "이메일 인증 필요"}`
-      : currentUser.canWatchReplay
-        ? "프리미엄 회원 · 라이브·다시보기"
-        : "무료 회원 · 라이브 시청";
-    elements.accountTier.classList.toggle("premium", Boolean(currentUser.canWatchReplay));
+    // roleLabel은 일반 회원도 항상 값이 있어 이 분기 하나만 계속 타던 버그가
+    // 있었다. 등급·체험 상태를 보여주려면 tierLabel(무료/무료체험/프리미엄
+    // 회원)을 기준으로 삼아야 한다.
+    const tierLabel = currentUser.tierLabel || (currentUser.canWatchLive ? "프리미엄 회원" : "무료 회원");
+    elements.accountTier.textContent = `${tierLabel} · ${currentUser.emailVerified ? "이메일 인증 완료" : "이메일 인증 필요"}`;
+    elements.accountTier.classList.toggle("premium", Boolean(currentUser.canWatchLive));
     elements.adminLink.classList.toggle("hidden", !currentUser.isAdmin);
     elements.studioLink.classList.toggle("hidden", !["Admin", "Broadcaster"].includes(currentUser.role));
     elements.resendVerificationButton.classList.toggle("hidden", Boolean(currentUser.emailVerified));
@@ -78,7 +79,7 @@
   const renderAuth = () => {
     elements.memberButton.textContent = currentUser ? `${currentUser.displayName} 님` : "로그인 · 회원가입";
     elements.memberButton.classList.toggle("signed-in", Boolean(currentUser));
-    elements.heroJoinButton.textContent = currentUser ? "회원 방송으로 이동" : "무료 회원가입";
+    elements.heroJoinButton.textContent = currentUser ? "실시간 차트" : "무료 회원가입";
     elements.journeyJoinButton.firstChild.textContent = currentUser ? "회원 방송으로 이동 " : "무료로 시작하기 ";
     elements.membershipJoinButton.textContent = currentUser ? "내 회원정보 보기" : "회원가입 안내";
     elements.bottomJoinButton.textContent = currentUser ? "회원 방송 입장" : "무료 회원가입";
@@ -109,6 +110,14 @@
   const handleJoinAction = () => {
     if (currentUser) {
       window.location.assign("/live");
+      return;
+    }
+    showModal("register");
+  };
+
+  const handleHeroAction = () => {
+    if (currentUser) {
+      window.location.assign("/live#marketCard");
       return;
     }
     showModal("register");
@@ -155,7 +164,10 @@
 
   elements.memberButton.addEventListener("click", () => showModal("login"));
   elements.closeButton.addEventListener("click", hideModal);
-  elements.modal.addEventListener("click", event => { if (event.target === elements.modal) hideModal(); });
+  // 배경(바깥쪽)을 눌렀을 때 바로 닫히던 동작은 제거했다. 입력 중 실수로
+  // 모달 바깥을 클릭/터치하거나, 일부 브라우저 확장(비밀번호 관리자 등)이
+  // 배경 좌표로 합성 클릭을 보내는 경우 입력 중이던 내용이 날아가는 문제가
+  // 있었다. 닫기는 X 버튼과 Esc 키로만 가능하다.
   document.addEventListener("keydown", event => { if (event.key === "Escape") hideModal(); });
   document.querySelectorAll("[data-auth-tab]").forEach(button =>
     button.addEventListener("click", () => selectTab(button.dataset.authTab)));
@@ -163,7 +175,8 @@
     button.addEventListener("click", () => showModal("login")));
   document.querySelectorAll("[data-open-register]").forEach(button =>
     button.addEventListener("click", handleJoinAction));
-  [elements.heroJoinButton, elements.journeyJoinButton, elements.membershipJoinButton, elements.bottomJoinButton]
+  elements.heroJoinButton.addEventListener("click", handleHeroAction);
+  [elements.journeyJoinButton, elements.membershipJoinButton, elements.bottomJoinButton]
     .forEach(button => button.addEventListener("click", handleJoinAction));
 
   elements.loginForm.addEventListener("submit", async event => {
@@ -196,9 +209,11 @@
           username: document.getElementById("registerUsername").value,
           displayName: document.getElementById("registerDisplayName").value,
           email: document.getElementById("registerEmail").value,
+          phoneNumber: document.getElementById("registerPhoneNumber").value,
           password: document.getElementById("registerPassword").value,
           termsAccepted: document.getElementById("registerTerms").checked,
-          privacyAccepted: document.getElementById("registerPrivacy").checked
+          privacyAccepted: document.getElementById("registerPrivacy").checked,
+          referrerCode: document.getElementById("registerReferrerCode").value
         })
       });
       if (result.emailVerificationRequired) {
@@ -233,6 +248,20 @@
     } catch (error) { setError(error.message); }
   });
 
+  elements.changePasswordButton.addEventListener("click", async () => {
+    const currentPassword = prompt("현재 비밀번호를 입력해 주세요.");
+    if (currentPassword === null) return;
+    const newPassword = prompt("새 비밀번호를 입력해 주세요. (영문·숫자 포함 8자 이상)");
+    if (newPassword === null) return;
+    try {
+      await request("/api/auth/change-password", {
+        method: "POST",
+        body: JSON.stringify({ currentPassword, newPassword })
+      });
+      alert("비밀번호를 변경했습니다.");
+    } catch (error) { setError(error.message); }
+  });
+
   elements.withdrawButton.addEventListener("click", async () => {
     const password = prompt("탈퇴를 확인하려면 현재 비밀번호를 입력해 주세요.");
     if (password === null) return;
@@ -246,6 +275,17 @@
     } catch (error) { setError(error.message); }
   });
 
+  // 추천 링크(예: /?ref=아이디)로 들어오면 추천인 아이디를 자동으로 채워 둔다.
+  // 로그인 상태가 아니면 바로 회원가입 탭을 열어서 추천 링크의 목적이 바로
+  // 이어지도록 한다.
+  const applyReferralCodeFromUrl = () => {
+    const refCode = new URLSearchParams(window.location.search).get("ref");
+    if (!refCode) return;
+    const field = document.getElementById("registerReferrerCode");
+    if (field) field.value = refCode;
+    if (!currentUser) showModal("register");
+  };
+
   window.addEventListener("load", async () => {
     try {
       const result = await request("/api/auth/me");
@@ -254,6 +294,7 @@
       currentUser = null;
     }
     renderAuth();
+    applyReferralCodeFromUrl();
     await loadBroadcastState();
     setInterval(loadBroadcastState, 10000);
   });

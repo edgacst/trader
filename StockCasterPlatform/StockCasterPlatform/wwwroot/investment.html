@@ -1,0 +1,243 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#11142d">
+  <meta name="description" content="에드가의 해외선물아카데미가 실시간 방송에서 사용하는 차트 중심 투자방법을 소개합니다.">
+  <title>투자방법 | 에드가 해외선물아카데미</title>
+  <link rel="stylesheet" href="/styles.css?v=20261005.1" onerror="setTimeout(() => { this.href = '/styles.css?v=20261005.1&amp;retry=' + Date.now(); }, 1200)">
+  <link rel="stylesheet" href="/landing.css?v=20261005.1">
+  <style>
+    /* 이 페이지 전용 강조 배너 — "투자금 안 받음 / 수익보장 권유=사기 / 교육 목표" 3가지를
+       한눈에 부각해서 보여준다. 공용 CSS 파일을 건드리지 않도록 이 페이지에만 넣는다. */
+    .notice-highlight {
+      margin: 34px 0 6px;
+      padding: 44px 40px;
+      border-radius: 22px;
+      background: linear-gradient(135deg, #171a3a, #241f4d 55%, #3a2160);
+      box-shadow: 0 24px 60px rgba(20, 15, 50, .28);
+      color: #fff;
+    }
+    .notice-highlight-head { text-align: center; margin-bottom: 30px; }
+    .notice-kicker {
+      display: inline-block;
+      padding: 6px 14px;
+      border-radius: 999px;
+      background: rgba(124, 246, 210, .12);
+      border: 1px solid rgba(124, 246, 210, .3);
+      color: #9df3d9;
+      font-size: 11px;
+      font-weight: 900;
+      letter-spacing: 1.3px;
+    }
+    .notice-highlight-head h2 { margin: 14px 0 0; font-size: clamp(22px, 3vw, 30px); letter-spacing: -.5px; }
+    .notice-highlight-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 20px; }
+    .notice-item { padding: 26px 22px; border-radius: 16px; background: rgba(255, 255, 255, .05); border: 1px solid rgba(255, 255, 255, .09); }
+    .notice-item.warn { background: rgba(255, 84, 110, .1); border-color: rgba(255, 84, 110, .35); }
+    .notice-icon {
+      width: 46px; height: 46px;
+      display: grid; place-items: center;
+      border-radius: 13px;
+      background: rgba(124, 246, 210, .14);
+      color: #7cf6d2;
+      margin-bottom: 14px;
+    }
+    .notice-item.warn .notice-icon { background: rgba(255, 84, 110, .16); color: #ff8298; }
+    .notice-item h3 { margin: 0 0 8px; font-size: 16px; }
+    .notice-item p { margin: 0; color: #c7cce3; font-size: 12.5px; line-height: 1.75; word-break: keep-all; }
+    @media (max-width: 760px) {
+      .notice-highlight { padding: 28px 20px; }
+      .notice-highlight-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+  <script defer src="/ticker.js"></script>
+  <script defer src="/investment.js?v=20261005.1"></script>
+</head>
+<body class="landing-body">
+  <header class="site-header landing-header">
+    <a class="brand" href="/" aria-label="에드가 해외선물아카데미 홈">
+      <span class="brand-mark" aria-hidden="true"><span class="chart-line"></span></span>
+      <span><strong>에드가 해외선물아카데미</strong><small>EDGAR OVERSEAS FUTURES ACADEMY</small></span>
+    </a>
+    <nav class="top-nav landing-nav" aria-label="주요 메뉴">
+      <a href="/">홈</a>
+      <a href="/live">라이브</a>
+      <a href="/live#marketCard">차트 보기</a>
+      <a href="/education">교육 영상</a>
+      <a class="active" href="/investment.html">투자방법</a>
+      <a href="/chart-guide.html">챠트설명</a>
+      <a href="/board.html">게시판</a>
+      <a class="nav-cta-blink" href="/subscribe.html">정회원신청</a>
+    </nav>
+    <div class="header-actions landing-header-actions">
+      <a class="operator-entry" href="/admin" title="관리자 로그인">운영자</a>
+      <button id="memberButton" class="member-button landing-member-button" type="button">로그인 · 회원가입</button>
+    </div>
+  </header>
+
+  <div class="risk-ticker landing-risk-ticker" role="note" aria-label="주요 공지">
+    <div class="ticker-track"></div>
+  </div>
+
+  <main>
+    <section class="landing-section" style="padding-top:70px; padding-bottom:40px;">
+      <div class="landing-container">
+        <div class="section-heading">
+          <div>
+            <span>INVESTMENT METHOD</span>
+            <h2>에드가의 투자방법</h2>
+          </div>
+          <p>에드가 해외선물아카데미 라이브 방송에서 실제로 화면에 띄우고 설명하는 차트 도구와 원칙을 그대로 정리했습니다. 특정 매매를 권유하는 자료가 아니라, 방송을 볼 때 진행자가 무엇을 근거로 이야기하는지 이해할 수 있도록 돕는 안내입니다.</p>
+        </div>
+
+        <div class="notice-highlight">
+          <div class="notice-highlight-head">
+            <span class="notice-kicker">꼭 확인해주세요</span>
+            <h2>투자자 보호를 위한 저희의 약속</h2>
+          </div>
+          <div class="notice-highlight-grid">
+            <article class="notice-item">
+              <div class="notice-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"></path><path d="M7 14l3-3 3 3 5-6"></path></svg>
+              </div>
+              <h3>투자금을 받는 회사가 아닙니다</h3>
+              <p>저희는 투자금을 받는 회사가 아닙니다. 회원님이 직접 투자를 결정하실 수 있도록 차트 분석과 진입 타이밍 분석을 도와드리는 교육 서비스입니다.</p>
+            </article>
+            <article class="notice-item warn">
+              <div class="notice-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2 1 21h22L12 2z"></path><line x1="12" y1="9" x2="12" y2="14"></line><line x1="12" y1="17.5" x2="12" y2="17.51"></line></svg>
+              </div>
+              <h3>수익 보장 권유는 절대 하지 않습니다</h3>
+              <p>"투자금을 입금하면 몇 %의 수익을 드린다"는 권유는 절대 하지 않습니다. 이런 제안을 받으셨다면 에드가 해외선물아카데미를 사칭한 사기꾼이니 절대 응하지 마시고 반드시 신고해주시기 바랍니다.</p>
+            </article>
+            <article class="notice-item">
+              <div class="notice-icon" aria-hidden="true">
+                <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 10 12 5 2 10l10 5 10-5Z"></path><path d="M6 12v5c0 1.5 3 3 6 3s6-1.5 6-3v-5"></path></svg>
+              </div>
+              <h3>스스로 전문가로 성장하도록</h3>
+              <p>매일 진행하는 실시간 방송을 통해 전문가와 함께 꾸준히 차트 공부를 하며, 회원님 스스로 전문가로 성장하실 수 있도록 교육해 드리는 것이 저희의 목표입니다.</p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section service-section" style="padding-top:0;">
+      <div class="landing-container">
+        <div class="section-heading">
+          <div><span>WHAT WE COVER</span><h2>다루는 시장·상품</h2></div>
+          <p>해외지수선물과 주요 원자재를 중심으로, 실시간 시세와 차트를 방송 화면에서 함께 확인합니다.</p>
+        </div>
+        <div class="service-grid">
+          <article class="service-card featured"><span class="service-number">01</span><div class="service-icon live-icon">↗</div><h3>나스닥 100 미니선물</h3><p>미국 기술주 중심 지수선물로, 변동성과 거래량이 많아 방송에서 가장 자주 다루는 종목입니다.</p></article>
+          <article class="service-card"><span class="service-number">02</span><div class="service-icon chat-icon">恒</div><h3>항셍지수</h3><p>아시아 시장 흐름을 함께 보기 위한 홍콩 항셍지수 CFD 시세입니다.</p></article>
+          <article class="service-card"><span class="service-number">03</span><div class="service-icon shield-icon">Au</div><h3>금(GOLD)</h3><p>안전자산 성격의 원자재로, 지수와 함께 시장 심리를 가늠하는 참고 지표로 사용합니다.</p></article>
+          <article class="service-card"><span class="service-number">04</span><div class="service-icon replay-icon">Oil</div><h3>WTI 국제유가</h3><p>에너지 원자재 흐름을 확인해 전반적인 원자재 시장 분위기를 함께 살핍니다.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section journey-section">
+      <div class="landing-container">
+        <div class="section-heading centered"><span>CHART TOOLKIT</span><h2>방송에서 사용하는 핵심 원칙</h2><p>화면의 차트에 항상 함께 표시되는 도구들과, 그것을 보는 기본 관점입니다.</p></div>
+        <ol class="journey-grid">
+          <li><b>1</b><div><span>이동평균선 교차</span><h3>20일선·60일선 흐름 확인</h3><p>20일선과 60일선이 어느 쪽이 위에 있는지, 언제 교차하는지를 추세 전환의 1차 신호로 참고합니다.</p></div></li>
+          <li><b>2</b><div><span>볼린저 밴드</span><h3>변동성 구간 파악</h3><p>가격이 밴드 상·하단 중 어디에 가까운지로 현재 변동성과 과열·침체 여부를 가늠합니다.</p></div></li>
+          <li><b>3</b><div><span>MACD · 스토캐스틱</span><h3>매매 타이밍 보조</h3><p>추세 지표(MACD)와 모멘텀 지표(스토캐스틱)를 함께 보며 진입·청산 타이밍 판단을 보조합니다.</p></div></li>
+        </ol>
+        <p style="margin:26px auto 0; max-width:640px; text-align:center; color:#7c8698; font-size:12px; line-height:1.8;">여기에 더해 전일 고가·저가·중심가를 기준선으로 함께 표시해, 오늘 가격이 어제 대비 어디에 있는지 한눈에 비교합니다.</p>
+      </div>
+    </section>
+
+    <section class="landing-section" style="padding-top:0;">
+      <div class="landing-container">
+        <div class="section-heading"><div><span>RISK FIRST</span><h2>리스크 관리가 먼저입니다</h2></div><p>수익보다 손실을 어떻게 제한할지를 먼저 이야기합니다.</p></div>
+        <div class="service-grid">
+          <article class="service-card"><span class="service-number">01</span><div class="service-icon shield-icon">✓</div><h3>분할 접근</h3><p>한 번에 몰아서 진입하기보다 구간을 나눠 접근하는 방식을 기본으로 설명합니다.</p></article>
+          <article class="service-card"><span class="service-number">02</span><div class="service-icon chat-icon">···</div><h3>기준선 이탈 시 재점검</h3><p>전일 고가·저가·이동평균 등 기준선을 이탈하면 판단 근거를 다시 점검하는 것을 원칙으로 삼습니다.</p></article>
+          <article class="service-card"><span class="service-number">03</span><div class="service-icon live-icon">↗</div><h3>실시간 질의응답</h3><p>방송 중 채팅으로 질문하면 진행자가 화면의 차트를 짚어가며 바로 설명합니다.</p></article>
+          <article class="service-card"><span class="service-number">04</span><div class="service-icon replay-icon">▶</div><h3>교육 영상 복습</h3><p>회원은 등록된 교육 영상을 통해 같은 상황이 반복될 때의 판단 과정을 복습할 수 있습니다.</p></article>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-section" style="padding-top:0;">
+      <div class="landing-container">
+        <div class="broadcast-notice" style="display:flex; margin:0;">
+          <b>고지</b>
+          <span>이 페이지와 방송의 모든 설명은 투자 참고 및 교육 목적이며, 특정 금융상품의 매매를 권유하거나 수익을 보장하지 않습니다. 투자 판단과 그에 따른 손익의 책임은 투자자 본인에게 있습니다.</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="landing-cta-section">
+      <div class="landing-container landing-cta-card">
+        <div><span>WATCH IT LIVE</span><h2>화면으로 직접 확인해보세요</h2><p>설명만 읽는 것보다, 실제 방송 화면에서 차트가 어떻게 움직이는지 보는 게 가장 빠릅니다.</p></div>
+        <div><a class="landing-button light" href="/live">라이브 방송 보기</a><button class="landing-button outline-light" type="button" data-open-register>무료 회원가입</button></div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="landing-footer">
+    <div class="landing-container footer-grid">
+      <div><a class="brand" href="/"><span class="brand-mark"><span class="chart-line"></span></span><span><strong>에드가 해외선물아카데미</strong><small>EDGAR OVERSEAS FUTURES ACADEMY</small></span></a><p>실시간 차트 방송과 회원 커뮤니티를 하나로 연결합니다.</p></div>
+      <div class="footer-links"><strong>서비스</strong><a href="/live">라이브 방송</a><a href="/education">교육 영상</a><a href="/investment.html">투자방법</a><a href="/board.html">게시판</a></div>
+      <div class="footer-links"><strong>회원 안내</strong><button type="button" data-open-login>로그인</button><button type="button" data-open-register>회원가입</button></div>
+      <div class="footer-links operator-footer-links"><strong>운영자 바로가기</strong><a href="/studio">방송 진행 페이지</a><a href="/admin">관리자 로그인 페이지</a><a href="/live">회원 방송 시청 페이지</a></div>
+      <div class="footer-links"><strong>고객센터</strong><a href="/#faq">FAQ</a><a href="mailto:freecompr@naver.com">freecompr@naver.com</a><span>프로그램개발·API개발·커스터마이징 문의<br>010-8447-9973</span></div>
+      <div class="footer-contact"><strong>문의</strong><a href="tel:01084479973">010-8447-9973</a><span>주식회사 에드가씨에스티</span><span>사업자번호 634-81-02760 · 대표이사 김기철</span><span>경기도 부천시 상동457</span></div>
+    </div>
+    <div class="landing-container footer-bottom"><span>© 2026 에드가 해외선물아카데미 · 주식회사 에드가씨에스티</span><span>투자 판단과 손익의 책임은 투자자 본인에게 있습니다.</span></div>
+  </footer>
+
+  <div id="authModal" class="modal-backdrop hidden" aria-hidden="true">
+    <section class="auth-modal landing-auth-modal" role="dialog" aria-modal="true" aria-labelledby="authTitle">
+      <button id="authCloseButton" class="modal-close" type="button" aria-label="닫기">×</button>
+
+      <div id="authForms">
+        <div class="eyebrow">EDGAR ACADEMY MEMBER</div>
+        <h2 id="authTitle">회원 로그인</h2>
+        <p class="auth-description">로그인하고 실시간 방송과 회원 채팅을 이용하세요.</p>
+        <div class="auth-tabs">
+          <button class="active" type="button" data-auth-tab="login">로그인</button>
+          <button type="button" data-auth-tab="register">회원가입</button>
+        </div>
+        <form id="loginForm" class="auth-form">
+          <label><span>아이디</span><input id="loginUsername" required autocomplete="username" placeholder="아이디"></label>
+          <label><span>비밀번호</span><input id="loginPassword" type="password" required autocomplete="current-password" placeholder="비밀번호"></label>
+          <a class="auth-help-link" href="/forgot-password.html">비밀번호를 잊으셨나요?</a>
+          <button class="primary-button" type="submit">로그인하고 방송 보기</button>
+        </form>
+        <form id="registerForm" class="auth-form hidden">
+          <label><span>아이디</span><input id="registerUsername" required minlength="4" maxlength="20" autocomplete="username" placeholder="영문 소문자·숫자 4~20자"></label>
+          <label><span>닉네임</span><input id="registerDisplayName" required minlength="2" maxlength="20" autocomplete="nickname" placeholder="채팅에 표시할 이름"></label>
+          <label><span>이메일</span><input id="registerEmail" type="email" required autocomplete="email" placeholder="인증·비밀번호 찾기에 사용"></label>
+          <label><span>연락처</span><input id="registerPhoneNumber" type="tel" required autocomplete="tel" placeholder="010-1234-5678"></label>
+          <label><span>추천인 아이디 (선택)</span><input id="registerReferrerCode" maxlength="20" autocomplete="off" placeholder="추천해주신 회원의 아이디"></label>
+          <label><span>비밀번호</span><input id="registerPassword" type="password" required minlength="8" autocomplete="new-password" placeholder="영문·숫자 포함 8자 이상"></label>
+          <label class="consent-check"><input id="registerTerms" type="checkbox" required><span><a href="/terms.html" target="_blank" rel="noopener">이용약관</a>에 동의합니다.</span></label>
+          <label class="consent-check"><input id="registerPrivacy" type="checkbox" required><span><a href="/privacy.html" target="_blank" rel="noopener">개인정보처리방침</a>에 동의합니다.</span></label>
+          <button class="primary-button" type="submit">가입하고 라이브 입장</button>
+        </form>
+        <div id="authError" class="form-error hidden" role="alert"></div>
+      </div>
+
+      <div id="accountPanel" class="account-panel hidden">
+        <div id="accountAvatar" class="account-avatar">EA</div>
+        <h2 id="accountName">회원</h2>
+        <p id="accountUsername">@member</p>
+        <div id="accountTier" class="account-tier">무료 회원 · 라이브 시청</div>
+        <button id="resendVerificationButton" class="secondary-button hidden" type="button">인증 이메일 다시 보내기</button>
+        <a class="admin-link" href="/mypage.html">마이페이지</a>
+        <a class="admin-link" href="/live">회원 방송 시청 페이지</a>
+        <a id="studioLink" class="admin-link hidden" href="/studio">방송 진행자 라이브 콘솔</a>
+        <a id="adminLink" class="admin-link hidden" href="/admin">관리자 페이지</a>
+        <button id="changePasswordButton" class="secondary-button" type="button">비밀번호 변경</button>
+        <button id="logoutButton" class="secondary-button" type="button">로그아웃</button>
+        <button id="withdrawButton" class="text-danger-button" type="button">회원 탈퇴</button>
+      </div>
+    </section>
+  </div>
+</body>
+</html>
